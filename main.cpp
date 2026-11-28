@@ -9878,6 +9878,7 @@ int main(int argc, char** argv)
 
             const int prevSortMode = userSettings.sortMode;
             const int prevGroupMode = userSettings.groupMode;
+            const int prevViewMode = userSettings.selectViewMode;
             int favoriteToggle = -1;
             // 曲目右键 > 删除谱面文件…：跟菜单 编辑 > 删除谱面文件 汇到同一处
             // （deleteAsk 那张确认卡），选曲界面自己不碰磁盘。
@@ -9979,7 +9980,7 @@ int main(int argc, char** argv)
                 static_cast<float>(uiClock), userSettings.sortMode, userSettings.groupMode,
                 userSettings.unitTab,
                 userSettings.clearFilter, userSettings.mvUnchecked, userSettings.musicFilter,
-                selectedVocal, userSettings.uiScale, &selectConfirmCenter, &selectPhoneScreen,
+                selectedVocal, userSettings.selectViewMode, userSettings.uiScale, &selectConfirmCenter, &selectPhoneScreen,
                 userSettings.deckPower, &autoPlay, &userSettings.mvMode, &account,
                 partyUsable() ? &selParty : nullptr, partyUsable() ? &selPartyOut : nullptr,
                 &favoriteToggle,
@@ -10071,7 +10072,8 @@ int main(int argc, char** argv)
                     selectConfirmCenter.y, windowW, windowH);
                 std::fflush(stdout);
             }
-            if (prevSortMode != userSettings.sortMode || prevGroupMode != userSettings.groupMode) {
+            if (prevSortMode != userSettings.sortMode || prevGroupMode != userSettings.groupMode
+                || prevViewMode != userSettings.selectViewMode) {
                 persistUserData();
             }
             // Consume the F5 request here so it cannot leak into a later frame.

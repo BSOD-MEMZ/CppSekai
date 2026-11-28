@@ -1448,6 +1448,7 @@ void loadUserData(const std::string& path, UserSettings& settings,
             settings.bgDim = s.value("bgDim", settings.bgDim);
             settings.uiScale = s.value("uiScale", settings.uiScale);
             settings.sortMode = s.value("sortMode", settings.sortMode);
+            settings.selectViewMode = s.value("selectViewMode", settings.selectViewMode);
             settings.groupMode = s.value("groupMode", settings.groupMode);
             settings.unitTab = s.value("unitTab", settings.unitTab);
             // 筛选弹窗的三条（原作 MusicSelectSortFilterSettingData 的同名字段）。
@@ -1535,6 +1536,7 @@ void loadUserData(const std::string& path, UserSettings& settings,
     // roughly +-50% the screen starts running out of window.
     settings.uiScale = std::clamp(settings.uiScale, 0.7f, 1.5f);
     settings.sortMode = std::clamp(settings.sortMode, 0, 1);
+    settings.selectViewMode = std::clamp(settings.selectViewMode, 0, 1);
     settings.groupMode = std::clamp(settings.groupMode, 0, kSelectGroupCount - 1);
     settings.unitTab = std::clamp(settings.unitTab, 0, kSelectUnitTabCount - 1);
     // 演出能量：手改过的档案（负数 / 1000）不该让结算经验飞出去。
@@ -1628,6 +1630,7 @@ void saveUserData(const std::string& path, const UserSettings& settings,
         {"bgDim", settings.bgDim},
         {"uiScale", settings.uiScale},
         {"sortMode", settings.sortMode},
+        {"selectViewMode", settings.selectViewMode},
         {"groupMode", settings.groupMode},
         {"unitTab", settings.unitTab},
         // 筛选弹窗（原作 MusicSelectSortFilterSettingData 的同名字段）。
@@ -5048,6 +5051,7 @@ int drawSongSelect(platform::Renderer& renderer, const std::vector<ChartEntry>& 
     int windowW, int windowH, float timeSec, int& sortMode, int& groupMode, int& unitTab,
     int& clearFilter, int& mvUnchecked, int& musicFilter,
     int& vocalIndex,
+    int& selectViewMode,
     float uiScale, ImVec2* confirmCenter, ImVec4* confirmPhoneScreen, int deckPower, bool* autoLive,
     int* mvMode, const AccountData* account, const SelectPartyInfo* party, SelectPartyResult* partyOut,
     int* favoriteToggle, bool nativeMenuBar, int* deleteRequest, const float* previewBands,
@@ -5086,6 +5090,23 @@ int drawSongSelect(platform::Renderer& renderer, const std::vector<ChartEntry>& 
     const float fit = std::clamp(w / 1920.0f, 0.4f, 4.0f);
     const float scale = std::clamp(uiScale, 0.5f, 1.0f);
     const float k = fit * scale;
+    // 视图模式（原作 `MusicListViewMode`）：0 = リスト（一行一首），
+    // 1 = ジャケット（三列封面墙）。两套 cell 的尺寸根本不同（912x144 的行 vs
+    // 224x224 的格，曲绘 96 vs 224），所以不是"同一份绘制换样式"，而是两个
+    // 互斥的绘制分支 —— 见下面「grid view」那一段。
+    const bool gridMode = selectViewMode == 1;
+    // 探针（无头回归用）：CPSEKAI_VIEW_DEBUG=1 时视图一变就打一行，方便断言
+    // "点一下真的切过去了"，不用靠比对截图哈希。
+    if (static const bool viewDebug = std::getenv("CPSEKAI_VIEW_DEBUG") != nullptr; viewDebug) {
+        static int loggedViewMode = -1;
+        if (loggedViewMode != selectViewMode) {
+            loggedViewMode = selectViewMode;
+            platform::logf(platform::LogSelect, "[select] view mode=%d\n", selectViewMode);
+            std::fflush(stdout);
+        }
+    }
+    static bool gridScrollInit = false; // 切到封面视图时把滚动位置对准当前曲
+    static bool listResync = false;     // 切回列表时把选中行重新居中
     // 切换歌手 drawer animation, advanced exactly once per frame: both the
     // song-select page and the final-confirm page draw the same panel, and the
     // panel is a top-level window now (see drawSingerPanel).
@@ -5651,6 +5672,58 @@ int drawSongSelect(platform::Renderer& renderer, const std::vector<ChartEntry>& 
         }
     }
 
+    // ------------------------------------------------------------------
+    // 视图切换钮（原作 `ChangeViewButton`，prefab 702 实测，见 SELECT-VIEWMODE.md）
+    //
+    //   200x72 @ (972,28) —— 搜索框右缘 956.8 往右 15.2，和搜索框同一条 y=28 带子
+    //   底图 `btn_round_h56_wh`（九宫格 border 51/0/51/0 → 圆角 28，不是 36 的全胶囊）
+    //   图标 29.4x28 @ 按钮内 x+22.8 / y+22，文字 24px，两者都是 **#444466**
+    //
+    // **按钮显示的是"切过去之后"的那个视图**：当前在列表态就显示「ジャケット」，
+    // 在封面态就显示「リスト」。这不是惯例推断，是 IL 实证：
+    // `MusicSelectChangeViewButton.SetupContents()`（RVA 0x5104B50）在
+    // `_musicListViewMode == 0` 时点亮的是 `_gridModeContents`（= IconGrid 那组）。
+    // 做反了会变成"点了名字对不上的按钮"。
+    // ------------------------------------------------------------------
+    {
+        const float vbW = 200.0f * k;
+        const float vbH = 72.0f * k;
+        const float vbX = 972.0f * k;
+        const float vbY = 28.0f * k;
+        const ImVec2 vb0(vbX, vbY);
+        const ImVec2 vb1(vbX + vbW, vbY + vbH);
+        ImGui::SetCursorScreenPos(vb0);
+        const bool vbClicked = ImGui::InvisibleButton("##viewmode", ImVec2(vbW, vbH));
+        const bool vbHovered = !overlayUp && ImGui::IsItemHovered();
+        ui::dropShadow(dl, vb0, vb1, 28.0f * k, k, 0.55f);
+        dl->AddRectFilled(vb0, vb1,
+            vbHovered ? IM_COL32(255, 255, 255, 255) : IM_COL32(255, 255, 255, 244), 28.0f * k);
+        // 切过去之后的视图 = 按钮上画的那个
+        const bool offerGrid = !gridMode;
+        const GLuint vbIcon = selectTex(renderer, offerGrid ? "btn_viewJacket_lgr" : "btn_viewList_lgr");
+        const char* vbLabel = offerGrid ? "ジャケット" : "リスト";
+        if (vbIcon != 0) {
+            const float iw = 29.4f * k;
+            const float ih = 28.0f * k;
+            const ImVec2 ic(vbX + 22.8f * k + iw * 0.5f, vbY + 22.0f * k + ih * 0.5f);
+            dl->AddImage(reinterpret_cast<ImTextureID>(static_cast<std::uintptr_t>(vbIcon)),
+                ImVec2(ic.x - iw * 0.5f, ic.y - ih * 0.5f),
+                ImVec2(ic.x + iw * 0.5f, ic.y + ih * 0.5f), ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f),
+                IM_COL32(68, 68, 102, 255));
+        }
+        addTextLeft(dl, body, 24.0f * k, ImVec2(vbX + 58.0f * k, vbY + 24.0f * k),
+            IM_COL32(68, 68, 102, 255), vbLabel);
+        if (vbClicked && !overlayUp) {
+            ui::se(ui::SeClick);
+            selectViewMode = offerGrid ? 1 : 0;
+            gridScrollInit = false; // 让封面视图对准当前选中曲
+            listResync = true;      // 切回列表时重新居中
+            platform::logf(platform::LogSelect, "[select] view mode -> %s\n",
+                selectViewMode == 1 ? "grid" : "list");
+            std::fflush(stdout);
+        }
+    }
+
     // 排序下拉 / 筛选 / 菜单 这三样**要盖在手机上面**（原作也是浮在机身上沿的），
     // 而手机是在后面才画的，所以它们统一挪到倾斜处理之后，见本函数末尾。
 
@@ -5952,6 +6025,9 @@ int drawSongSelect(platform::Renderer& renderer, const std::vector<ChartEntry>& 
     static std::string lastSignature;
     static float listIn = 1.0f; // list rebuild animation (0 = just rebuilt)
     static std::vector<ListRow> cachedRows;
+    // 封面视图要的是"歌的序列"，没有段标题：按 `cachedRows` 里的顺序把非标题行
+    // 摊平成一维，i -> gridOrder[i] 就是网格里的第 i 格。
+    static std::vector<int> gridOrder;
     static bool rowsBuilt = false;
     // Section jump panel: tapping a section header swaps the list for an index
     // of the sections (tap one to fly there). `indexAnim` drives the open /
@@ -6019,6 +6095,12 @@ int drawSongSelect(platform::Renderer& renderer, const std::vector<ChartEntry>& 
             static_cast<int>(visible.size()), static_cast<int>(groups.size()), unitTab);
         std::fflush(stdout);
         cachedRows = buildRows(groups, visible, entries, diffIndex, order, groupMode);
+        gridOrder.clear();
+        for (const ListRow& r : cachedRows) {
+            if (!r.header) {
+                gridOrder.push_back(r.group);
+            }
+        }
         listInit = false; // the list changed shape: recentre without gliding
         slotHeights.clear();
         listIn = 0.0f; // and let the new rows rise in (see the vertex pass below)
@@ -6168,7 +6250,9 @@ int drawSongSelect(platform::Renderer& renderer, const std::vector<ChartEntry>& 
     }
     const int hoverSlot = listHovered && rowCount > 0 ? slotAtY(mouseY) : 1000000;
     const int hoverRow = hoverSlot < 1000000 ? wrapSlot(hoverSlot) : -1;
-    if (rowCount > 0) {
+    // 封面视图有自己的滚动 / 点选（见下面 grid view 那段），列表这套 slot 逻辑
+    // 整段跳过 —— `scroll` / `scrolling` 是列表的状态，别让网格的拖动污染它。
+    if (rowCount > 0 && !gridMode) {
         // Wheel: one notch = one row.
         if (listHovered && io.MouseWheel != 0.0f) {
             ui::se(ui::SeSelect);
@@ -6323,8 +6407,9 @@ int drawSongSelect(platform::Renderer& renderer, const std::vector<ChartEntry>& 
 
     // A selection made outside the list (shuffle button, arrow keys, the
     // phone panel) glides the list over to that row.
-    if (!scrolling && rowCount > 0 && groupIndex != lastGroup) {
+    if (!scrolling && rowCount > 0 && (groupIndex != lastGroup || listResync)) {
         scrollTarget = static_cast<float>(slotOfGroup(groupIndex)) * pitch;
+        listResync = false;
     }
     lastGroup = groupIndex;
     // While the list is moving nothing is highlighted: the row that ends up in
@@ -6426,7 +6511,7 @@ int drawSongSelect(platform::Renderer& renderer, const std::vector<ChartEntry>& 
     // section index is up - the letters sit on a cleared area, not on top of
     // the song rows.
     const int listVtxFirst = listDl->VtxBuffer.Size;
-    for (int slot = firstSlot; slot <= lastSlot; ++slot) {
+    for (int slot = firstSlot; slot <= lastSlot && !gridMode; ++slot) {
         const ListRow& view = rows[static_cast<size_t>(wrapSlot(slot))];
         const float centerY = viewCenterY + (static_cast<float>(slot) * pitch - scroll) + pushFor(slot);
         if (view.header) {
@@ -6904,12 +6989,213 @@ int drawSongSelect(platform::Renderer& renderer, const std::vector<ChartEntry>& 
     }
 
 
+    // ------------------------------------------------------------------
+    // grid view — 原作 `MusicListViewMode.Grid`（封面墙）
+    //
+    // 几何全部是 prefab 真值（见 SELECT-VIEWMODE.md）：`Content` 上的
+    // GridLayoutGroup = cell 224x224 / spacing 40x40 / padding-left 30 /
+    // FixedColumnCount 3，所以列距 = 行距 = **264**（224+40），第一列左缘 =
+    // 256.4 + 30 = 286.4，三列落在 286.4 / 550.4 / 814.4（右缘 1038.4，
+    // 不碰手机面板）。这几条不再从"我们列表的 212/912"推，直接用原作值。
+    //
+    // 滚动 / 选中语义和列表不同：网格是**自由滚动 + 点哪格选哪首**，没有列表
+    // 那套"停在中间的行自动选中"，所以这里不复用列表的 `scroll` 状态机
+    // （那套状态是 slot 单位、还有吸附和 0.2s 静默提交）。上下的橡皮筋也不做：
+    // 网格有真实的首尾，夹在 [0, contentH - viewH] 里。
+    // ------------------------------------------------------------------
+    if (gridMode && rowCount > 0 && !gridOrder.empty() && !indexOpen) {
+        const float cell = 224.0f * k;
+        const float gapG = 40.0f * k;
+        const float pitchG = cell + gapG; // 264
+        const float gx0 = 286.4f * k;
+        const float viewH = viewBottom - viewPos.y;
+        const int total = static_cast<int>(gridOrder.size());
+        const int gridRows = (total + 2) / 3;
+        const float contentH = static_cast<float>(gridRows) * pitchG - gapG;
+        const float maxScroll = std::max(0.0f, contentH - viewH);
+
+        static float gScroll = 0.0f;
+        static float gTarget = 0.0f;
+        static float gFling = 0.0f;
+        static float gDragVel = 0.0f;
+        static float gDragDist = 0.0f;
+        static float gDragLast = 0.0f;
+        static bool gDragging = false;
+        static int gPressCell = -1000000;
+        static int gLastGroup = -1000000;
+
+        const auto rowOfGroup = [&](int gi) {
+            for (int i = 0; i < total; ++i) {
+                if (gridOrder[static_cast<size_t>(i)] == gi) {
+                    return i / 3;
+                }
+            }
+            return -1;
+        };
+
+        if (!gridScrollInit) {
+            gridScrollInit = true;
+            gFling = 0.0f;
+            gDragging = false;
+            const int row = rowOfGroup(groupIndex);
+            gScroll = gTarget = row < 0 ? 0.0f
+                : std::clamp(static_cast<float>(row) * pitchG - (viewH - cell) * 0.5f, 0.0f, maxScroll);
+        }
+        gScroll = std::clamp(gScroll, 0.0f, maxScroll);
+        gTarget = std::clamp(gTarget, 0.0f, maxScroll);
+
+        // 选中曲被外部改掉（方向键 / 随机 / 手机面板）→ 把它所在的行滚进可视区。
+        if (gLastGroup != groupIndex) {
+            gLastGroup = groupIndex;
+            const int row = rowOfGroup(groupIndex);
+            if (row >= 0) {
+                const float top = static_cast<float>(row) * pitchG;
+                if (top < gScroll || top + cell > gScroll + viewH) {
+                    gTarget = std::clamp(top - (viewH - cell) * 0.5f, 0.0f, maxScroll);
+                }
+            }
+        }
+
+        const auto cellAt = [&](float mx, float my) -> int {
+            if (mx < gx0 || mx > gx0 + 3.0f * pitchG - gapG) {
+                return -1;
+            }
+            const float lx = mx - gx0;
+            const float ly = my - viewPos.y + gScroll;
+            if (ly < 0.0f) {
+                return -1;
+            }
+            const int col = static_cast<int>(lx / pitchG);
+            const int row = static_cast<int>(ly / pitchG);
+            if (col < 0 || col > 2 || row < 0) {
+                return -1;
+            }
+            // 间距不响应：落在 40px 的缝里不算点中（否则点缝也会选到隔壁）。
+            if (lx - static_cast<float>(col) * pitchG > cell || ly - static_cast<float>(row) * pitchG > cell) {
+                return -1;
+            }
+            const int idx = row * 3 + col;
+            return idx < total ? idx : -1;
+        };
+
+        const bool gridHovered = !partyReadOnly && !overlayUp
+            && (gDragging || (inViewRect && ImGui::IsWindowHovered()));
+
+        if (gridHovered && io.MouseWheel != 0.0f) {
+            ui::se(ui::SeSelect);
+            gTarget = std::clamp(gTarget - io.MouseWheel * pitchG, 0.0f, maxScroll);
+            gFling = 0.0f;
+            lastInputTime = timeSec;
+        }
+        if (gridHovered && ui::mouseClicked(ImGuiMouseButton_Left)) {
+            gDragging = true;
+            gDragDist = 0.0f;
+            gDragVel = 0.0f;
+            gFling = 0.0f;
+            gDragLast = mouseY;
+            gPressCell = cellAt(io.MousePos.x, mouseY);
+            lastInputTime = timeSec;
+        }
+        if (gDragging) {
+            const float dy = mouseY - gDragLast;
+            gDragLast = mouseY;
+            gDragDist += std::fabs(dy);
+            if (dy != 0.0f) {
+                gScroll = std::clamp(gScroll - dy, 0.0f, maxScroll);
+                gTarget = gScroll;
+                gDragVel = gDragVel * 0.6f + (-dy / frameDt) * 0.4f;
+                lastInputTime = timeSec;
+            }
+            if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+                gDragging = false;
+                gFling = std::fabs(gDragVel) > 260.0f ? std::clamp(gDragVel, -7000.0f, 7000.0f) : 0.0f;
+                // 和列表同一条规矩：位移 < 8px 才算点击，拖拽永远不选曲。
+                if (gDragDist < 8.0f && gPressCell >= 0) {
+                    const int gi = gridOrder[static_cast<size_t>(gPressCell)];
+                    if (gi != groupIndex) {
+                        ui::se(ui::SeSelect);
+                    }
+                    groupIndex = gi;
+                }
+                gPressCell = -1000000;
+            }
+        } else if (std::fabs(gFling) > 1.0f) {
+            gScroll = std::clamp(gScroll + gFling * frameDt, 0.0f, maxScroll);
+            gTarget = gScroll;
+            gFling *= std::exp(-frameDt * 9.0f);
+            if (std::fabs(gFling) < 100.0f) {
+                gFling = 0.0f;
+            }
+        }
+        if (!gDragging) {
+            gScroll += (gTarget - gScroll) * (1.0f - std::exp(-frameDt * 16.0f));
+            if (std::fabs(gTarget - gScroll) < 0.4f) {
+                gScroll = gTarget;
+            }
+        }
+
+        const int firstRow = std::max(0, static_cast<int>(gScroll / pitchG));
+        const int lastRow = std::min(gridRows - 1, static_cast<int>((gScroll + viewH) / pitchG));
+        const int hoverCell = gridHovered ? cellAt(io.MousePos.x, mouseY) : -1;
+        const ImU32 plateCol = kDiffColors[static_cast<size_t>(std::clamp(diffIndex, 0, kDiffCount - 1))];
+        for (int r = firstRow; r <= lastRow; ++r) {
+            for (int c = 0; c < 3; ++c) {
+                const int idx = r * 3 + c;
+                if (idx >= total) {
+                    break;
+                }
+                const int gi = gridOrder[static_cast<size_t>(idx)];
+                const SongGroup& g = groups[static_cast<size_t>(gi)];
+                const float cx0 = gx0 + static_cast<float>(c) * pitchG;
+                const float cy0 = viewPos.y + static_cast<float>(r) * pitchG - gScroll;
+                const ImVec2 q0(cx0, cy0);
+                const ImVec2 q1(cx0 + cell, cy0 + cell);
+                addJacket(listDl, thumbFor(renderer, g.coverPath), q0, q1, 0.0f);
+                if (idx == hoverCell && gi != groupIndex) {
+                    listDl->AddRectFilled(q0, q1, IM_COL32(255, 255, 255, 26));
+                }
+                if (gi == groupIndex) {
+                    // 选中态照 prefab：格内 20% 白洗 + 外扩 22px 的 268 白框
+                    // （`frame_select_r8_wh`，不是缩放曲绘）。
+                    listDl->AddRectFilled(q0, q1, IM_COL32(255, 255, 255, 51));
+                    listDl->AddRect(ImVec2(q0.x - 22.0f * k, q0.y - 22.0f * k),
+                        ImVec2(q1.x + 22.0f * k, q1.y + 22.0f * k), IM_COL32(255, 255, 255, 240),
+                        8.0f * k, 0, 5.0f * k);
+                }
+                // 难度标：左上 56x56 圆角块（`bg_base_corner_r16_wh` 染难度色），
+                // 数字是当前难度那一档的定数（没有谱面时回落到官方等级表）。
+                char lvBuf[16];
+                const char* lvText = levelLabel(levelForDifficulty(g, entries, diffIndex), lvBuf, sizeof(lvBuf));
+                listDl->AddRectFilled(q0, ImVec2(q0.x + 56.0f * k, q0.y + 56.0f * k), plateCol, 16.0f * k);
+                addTextCentered(listDl, body, 30.0f * k,
+                    ImVec2(q0.x + 28.0f * k, q0.y + 28.0f * k), IM_COL32(255, 255, 255, 255), lvText);
+            }
+        }
+    }
+
     // Keyboard navigation over the (cyclically) listed rows. A 多人游玩 member
     // has no say over the list (the room's song is what it shows), so nothing
     // here moves it - but 确定 is still theirs to press, and that is the whole
     // point of the read-only screen.
     if (rowCount > 0) {
         const auto moveTo = [&](int step) {
+            if (gridMode) {
+                // 封面视图没有"槽位"：在摊平的歌曲序列里前后挪，步长 = 一行三格。
+                if (gridOrder.empty()) {
+                    return;
+                }
+                int idx = 0;
+                for (int i = 0; i < static_cast<int>(gridOrder.size()); ++i) {
+                    if (gridOrder[static_cast<size_t>(i)] == groupIndex) {
+                        idx = i;
+                        break;
+                    }
+                }
+                const int last = static_cast<int>(gridOrder.size()) - 1;
+                groupIndex = gridOrder[static_cast<size_t>(std::clamp(idx + step * 3, 0, last))];
+                lastInputTime = timeSec;
+                return;
+            }
             int slot = (scrolling || cardSlot >= 1000000 ? slotOfGroup(groupIndex) : cardSlot) + step;
             for (int guard = 0; guard <= rowCount && slotIsHeader(slot); ++guard) {
                 slot += step; // section headers are not selectable

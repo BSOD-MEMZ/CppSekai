@@ -65,6 +65,14 @@ CppSekai：Project SEKAI 风格 SUS 谱面 Windows 原生游玩器。
   `IsPublished` + `ExistsDifficulty(当前难度)`），VOCALOID 页额外要 `IsForVirtualSinger`。
   示意图 [`docs/select-filter-dialog.png`](docs/select-filter-dialog.png)，
   生成脚本 `.workbuddy/tools/gen_select_filter_dialog.py`。**再动筛选弹窗或左侧页签先看这篇。**
+- `SELECT-VIEWMODE.md` —— **选曲「リスト / ジャケット」两视图实测（2026-11-28）**：开关是右上
+  `ChangeViewButton` **200×72 @(972,28)**（底图 `btn_round_h56_wh`，图标 29.4×28、字 24px
+  **#444466**，**按钮显示的是"切过去之后"的视图**，IL 实证）；列表 = `MusicSelectListContent`
+  **912 宽**、行 `MusicSelectSingleListCell` **912×144**、`verticalSpacing 0`、选中整行
+  **#FF55AA**；封面 = `MusicSelectGridView` **1080 宽**、`GridLayoutGroup` 真值
+  **格 224×224 / 间距 40 / 左内边距 30 / 3 列**、格距 264、池 **18 格**、选中外框 **268**；
+  枚举 `MusicListViewMode{List=0,Grid=1}`，切换是**两个容器整体 SetActive**。
+  示意图 [`docs/select-viewmode.png`](docs/select-viewmode.png)。**做封面视图先看这篇。**
 - `FINAL-CONFIRM.md` —— **最终确认页（703）的逐节点实测（2026-11-22）**：每个零件的
   1920×1080 绝对矩形、sprite、`m_Type`、`m_Color`、字号，全部抄自 `final703.txt` +
   `final_geo.txt` + `final_full.json`（含 **`m_IsActive`**）。三条要点：

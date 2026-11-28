@@ -347,6 +347,10 @@ struct UserSettings
     // Song-list order / grouping, so the list comes back the way it was left
     // (see game::drawSongSelect, which owns the two values while it runs).
     int sortMode = 0;  // 0 = by name, 1 = by difficulty
+    // 列表的展示方式（原作的 MusicListViewMode）：0 = リスト（一行一首），
+    // 1 = ジャケット（三列封面墙）。原作把上次的选择存进
+    // MusicSelectLastSettingData，我们一样落盘，所以切回选曲页还是上次那个视图。
+    int selectViewMode = 0;
     // 0 = off, 1 = by level band, 2 = by reading (aiueo row: あ か さ た ...,
     // latin letters one section each), 3 = by first character (one section per
     // kana).
@@ -715,7 +719,7 @@ struct SelectPartyResult
 // same SelectRescan / SelectDownload / showDebug paths.
 int drawSongSelect(platform::Renderer& renderer, const std::vector<ChartEntry>& entries, int& selected,
     int windowW, int windowH, float timeSec, int& sortMode, int& groupMode, int& unitTab,
-    int& clearFilter, int& mvUnchecked, int& musicFilter, int& vocalIndex,
+    int& clearFilter, int& mvUnchecked, int& musicFilter, int& vocalIndex, int& selectViewMode,
     float uiScale = 1.0f, ImVec2* confirmCenter = nullptr, ImVec4* confirmPhoneScreen = nullptr,
     int deckPower = 250000, bool* autoLive = nullptr, int* mvMode = nullptr,
     const AccountData* account = nullptr,
