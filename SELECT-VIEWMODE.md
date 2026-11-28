@@ -120,7 +120,7 @@ m_ConstraintCount: 3
 | `Selected`（内层洗白） | 0 | 0 | 224 | 224 | `bg_base_wh`，白 **20%** |
 | `JacketThumbnail` | 0 | 0 | **224** | **224** | 曲绘（CustomRawImage） |
 | `Empty` → `JacketThumbnail` | 64 | 64 | 96 | 96 | 空格子里的占位小图 |
-| `PlayLv` | **0** | **0** | **56** | **56** | `bg_base_corner_r16_wh`（难度色） |
+| `PlayLv` | **0** | **0** | **56** | **56** | `bg_base_corner_r16_wh`（难度色；**贴角形：只圆右下角**） |
 | └ `PlayLvText` | 0 | 12 | 56 | 32 | 数字 |
 | `FavoriteButton` | **171** | **11** | **44** | **40** | `btn_fav_gr` |
 | `UIPartsCheckBox` | **176** | **−10** | **60** | **60** | 右上外侧挑出（多选模式才显示） |
@@ -332,10 +332,10 @@ python .../il2cpp_disasm.py "D:/Tools/rea/work/jp/libil2cpp_arm64.so" --range 0x
 | 位置 | 做法 |
 |---|---|
 | 状态 | `UserSettings::selectViewMode`（0 列表 / 1 封面），落盘在 `userdata.json` 或 `profiles/<id>.json` 的 `settings.selectViewMode`；`main.cpp` 在它变化时 `persistUserData()`（和 `sortMode` / `groupMode` 同一条路） |
-| 切换钮 | 顶栏 (972,28) 200×72 白胶囊 + `btn_viewList_lgr` / `btn_viewJacket_lgr`（两者原生 40×38，画 29.4×28），字 24px `#444466`；**按钮显示目标视图**，和原作 IL 一致 |
+| 切换钮 | 顶栏 (972,28) 200×72 白胶囊 + `btn_viewList_lgr` / `btn_viewJacket_lgr`（两者原生 40×38，画 29.4×28），字 28px `#444466`；**标签用中文「歌单」/「封面」**（原作是「リスト」/「ジャケット」），两个字的标签比原作短，所以图标 + 14px 间距 + 文字**整组在胶囊里居中**；**按钮显示目标视图**，和原作 IL 一致 |
 | 网格几何 | 第一列左缘 286.4、格 224、间距 40、列距 264（全部 × `k`），每行三格 |
 | 网格滚动 | 自由滚动 + 惯性 + 夹在 `[0, contentH-viewH]`；点格选中（松手、位移 < 8px 才算），滚轮一格 = 一行 |
-| 网格选中态 | 格内 20% 白洗 + 外扩 22 的 268 白框；难度标是左上 56×56 圆角块（染 `kDiffColors[难度]`）+ 当前难度定数 |
+| 网格选中态 | 格内 20% 白洗 + 外扩 22 的 268 白框；难度标是左上 56×56 的**贴角块**（染 `kDiffColors[难度]`）+ 当前难度定数，**只有右下角是 16 圆角、另外三个角是直角**（`bg_base_corner_r16_wh` 那族贴图的用法） |
 | 键盘 | 封面视图下 ↑/↓ 走一行（±3 首），其余按键语义不变 |
 | 切换时的滚动 | 进封面视图把当前曲所在行居中；切回列表重新居中当前行（`listResync`） |
 

@@ -5701,17 +5701,24 @@ int drawSongSelect(platform::Renderer& renderer, const std::vector<ChartEntry>& 
         // 切过去之后的视图 = 按钮上画的那个
         const bool offerGrid = !gridMode;
         const GLuint vbIcon = selectTex(renderer, offerGrid ? "btn_viewJacket_lgr" : "btn_viewList_lgr");
-        const char* vbLabel = offerGrid ? "ジャケット" : "リスト";
+        // 中文标签只有两个字（原作是「ジャケット」五个假名），照原来的 24px 排在
+        // 图标右边会剩一大块空，所以整组（图标 + 间距 + 文字）在胶囊里居中，
+        // 字号一并放到 28。
+        const char* vbLabel = offerGrid ? "封面" : "歌单";
+        const float vbFont = 28.0f * k;
+        const float iw = 29.4f * k;
+        const float ih = 28.0f * k;
+        const float vbGap = 14.0f * k;
+        const float labelW = body->CalcTextSizeA(vbFont, FLT_MAX, 0.0f, vbLabel).x;
+        const float pairX = vbX + (vbW - (iw + vbGap + labelW)) * 0.5f;
         if (vbIcon != 0) {
-            const float iw = 29.4f * k;
-            const float ih = 28.0f * k;
-            const ImVec2 ic(vbX + 22.8f * k + iw * 0.5f, vbY + 22.0f * k + ih * 0.5f);
+            const ImVec2 ic(pairX + iw * 0.5f, vbY + vbH * 0.5f);
             dl->AddImage(reinterpret_cast<ImTextureID>(static_cast<std::uintptr_t>(vbIcon)),
                 ImVec2(ic.x - iw * 0.5f, ic.y - ih * 0.5f),
                 ImVec2(ic.x + iw * 0.5f, ic.y + ih * 0.5f), ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f),
                 IM_COL32(68, 68, 102, 255));
         }
-        addTextLeft(dl, body, 24.0f * k, ImVec2(vbX + 58.0f * k, vbY + 24.0f * k),
+        addTextLeft(dl, body, vbFont, ImVec2(pairX + iw + vbGap, vbY + vbH * 0.5f),
             IM_COL32(68, 68, 102, 255), vbLabel);
         if (vbClicked && !overlayUp) {
             ui::se(ui::SeClick);
@@ -7166,7 +7173,11 @@ int drawSongSelect(platform::Renderer& renderer, const std::vector<ChartEntry>& 
                 // 数字是当前难度那一档的定数（没有谱面时回落到官方等级表）。
                 char lvBuf[16];
                 const char* lvText = levelLabel(levelForDifficulty(g, entries, diffIndex), lvBuf, sizeof(lvBuf));
-                listDl->AddRectFilled(q0, ImVec2(q0.x + 56.0f * k, q0.y + 56.0f * k), plateCol, 16.0f * k);
+                // 难度标：左上角贴角的一块，**只有朝向格子中心的那个角是圆角**
+                // （16），另外三个角是直角 —— 照 prefab 的 `bg_base_corner_r16_wh`
+                // 用法（corner 系列 sprite 就是"一个圆角"的贴图）。
+                listDl->AddRectFilled(q0, ImVec2(q0.x + 56.0f * k, q0.y + 56.0f * k), plateCol,
+                    16.0f * k, ImDrawFlags_RoundCornersBottomRight);
                 addTextCentered(listDl, body, 30.0f * k,
                     ImVec2(q0.x + 28.0f * k, q0.y + 28.0f * k), IM_COL32(255, 255, 255, 255), lvText);
             }
