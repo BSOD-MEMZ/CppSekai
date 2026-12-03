@@ -1675,8 +1675,12 @@ void resolveSidecars(ChartEntry& entry)
         const auto it = sidecar.find(key);
         return it == sidecar.end() ? std::string{} : it->second;
     };
+    // Same whitespace rule as the folder scan: `#TITLE "   "` is blank.
+    if (trim(entry.title).empty()) {
+        entry.title.clear();
+    }
     if (entry.title.empty()) {
-        entry.title = sideField("title");
+        entry.title = trim(sideField("title"));
     }
     if (entry.title.empty()) {
         // unipjsk SUS files ship an empty #TITLE: take the official name from
@@ -1794,6 +1798,14 @@ std::vector<ChartEntry> scanChartFolder(const std::string& dir)
         };
 
         item.title = field("TITLE");
+        // A header that is only whitespace is not a title. Ched writes
+        // `#TITLE "   "` for charts whose title field was left blank, and that
+        // whitespace string is *non-empty*: it would win over the sidecar /
+        // musics.json fallbacks below and then render as a blank row (live case:
+        // 0115_hard.sus, which made アンノウン・マザーグース show no title at all).
+        if (trim(item.title).empty()) {
+            item.title.clear();
+        }
         // Some unipjsk exports dump the *difficulty* into #TITLE (charts whose
         // header says "master"): that is not a song name, so treat it as empty
         // and let the file-name fallback below handle it.
@@ -1809,7 +1821,7 @@ std::vector<ChartEntry> scanChartFolder(const std::string& dir)
             }
         }
         if (item.title.empty()) {
-            item.title = sideField("title");
+            item.title = trim(sideField("title"));
         }
         if (item.title.empty()) {
             item.title = titleFor(item.musicId); // official name (see above)
@@ -2346,7 +2358,12 @@ namespace
         std::vector<bool> titleIsReal;
         for (int i = 0; i < static_cast<int>(entries.size()); ++i) {
             const ChartEntry& item = entries[static_cast<size_t>(i)];
-            const std::string title = item.title.empty() ? item.displayName : item.title;
+            // Whitespace-only titles count as missing here too. The scan already
+            // clears them, but a group can also be built from an entry that came
+            // in another way (resolveSidecars / a caller-built ChartEntry), and
+            // "   " must never become the row label.
+            const bool hasTitle = !trim(item.title).empty();
+            const std::string title = hasTitle ? item.title : item.displayName;
             // Group by music id when the file name carries one, so a difficulty
             // whose sidecar is missing still joins its song instead of showing
             // up as a separate "<id> <difficulty>" entry.
@@ -2365,7 +2382,7 @@ namespace
                 group.mvMask = item.mvMask;
                 group.newlyWritten = item.newlyWritten;
                 groups.push_back(group);
-                titleIsReal.push_back(!item.title.empty());
+                titleIsReal.push_back(hasTitle);
             }
             SongGroup& group = groups[static_cast<size_t>(it->second)];
             if (group.musicId <= 0) {
@@ -2376,7 +2393,7 @@ namespace
                 group.kana = item.kana.empty() ? pronunciationFor(item.musicId) : item.kana;
             }
             // A real chart title always beats the file-name fallback.
-            if (!item.title.empty() && !titleIsReal[static_cast<size_t>(it->second)]) {
+            if (hasTitle && !titleIsReal[static_cast<size_t>(it->second)]) {
                 group.title = item.title;
                 titleIsReal[static_cast<size_t>(it->second)] = true;
             }
