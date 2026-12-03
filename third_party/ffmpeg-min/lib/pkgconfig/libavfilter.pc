@@ -1,11 +1,11 @@
-prefix=D:/Dev/CppSekai/build/ffmpeg-min
+prefix=D:/Dev/CppSekai/third_party/ffmpeg-min
 exec_prefix=${prefix}
-libdir=D:/Dev/CppSekai/build/ffmpeg-min/lib
-includedir=D:/Dev/CppSekai/build/ffmpeg-min/include
+libdir=D:/Dev/CppSekai/third_party/ffmpeg-min/lib
+includedir=D:/Dev/CppSekai/third_party/ffmpeg-min/include
 
 Name: libavfilter
 Description: FFmpeg audio/video filtering library
-Version: 10.4.100
+Version: 10.5.100
 Requires: libswscale >= 8.3.100, libavutil >= 59.39.100
 Requires.private: 
 Conflicts:

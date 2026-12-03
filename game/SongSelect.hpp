@@ -315,7 +315,7 @@ struct UserSettings
     //   1 = 原曲 MV  - the "original MV" stage; needs a 2D MV for that song,
     //                  otherwise it falls back to the jacket (that is exactly what
     //                  the official game does when a song has no 2D MV)
-    //   2 = 2D MV    - play the song's .usm on the background quad
+    //   2 = 2D MV    - play the song's .mp4 / .usm on the background quad
     // Note 1 and 2 currently render the same thing; 1 only differs once a song
     // without a 2D MV exists in the library, and it then keeps the jacket.
     int mvMode = 0;
@@ -512,8 +512,8 @@ void loadMusicVocals(const std::string& path);
 void loadMusicAliases(const std::string& path);
 
 // Per-song 2D MV badges, derived from what the player actually has on disk:
-// charts/mv/<id4>.usm (original 2D MV) -> the blue 原曲 badge,
-// charts/mv/<id4>_sekai.usm (セカイ 2D MV) -> the green 2D MV badge.
+// charts/mv/<id4>.mp4|.usm (original 2D MV) -> the blue 原曲 badge,
+// charts/mv/<id4>_sekai.mp4|.usm (セカイ 2D MV) -> the green 2D MV badge.
 // NOT from the master categories: we do not render 3D MVs at all, so showing
 // the master's yellow 3D badge would advertise a feature that does not exist -
 // the badge set follows the downloaded files (user rule, 2026-11-15).

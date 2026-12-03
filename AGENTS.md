@@ -120,7 +120,8 @@ CppSekai：Project SEKAI 风格 SUS 谱面 Windows 原生游玩器。
   后半是分数公式：四因子连乘 + master `ingameNotes` 15 行系数全表（与我们的 `hudWeight()` 是
   10:1 关系）+ `levelFactor = 1 + (lv-5)×0.005`（asm 实证）。
   §1.7 是**资源站总表**：unipjsk / sekai.best 都**没有** 2D MV，只有
-  `storage.exmeaning.com` 有（186 首，`live/2dmode/original_mv/{id4}/{id4}.usm`，10~40MB/首）。
+  `storage.exmeaning.com` 有（2026-11-15 186 首原曲；2026-12-03 起同一目录改发
+  H.264 `.mp4`，旧的 `.usm` 全 404 —— 两种文件我们都能播，见下一条）。
   §2 的系数全部换成 master 真值（`ingameNotes` / `ingameNoteJudges` / `ingameCombos` /
   `ingamePlayLevels` / `playLevelScores`），**分数与综合力线性相关、等级线与综合力无关**。
   **要做 MV 背景、调分数、或查等级线先看这篇。**
@@ -131,9 +132,9 @@ CppSekai：Project SEKAI 风格 SUS 谱面 Windows 原生游玩器。
   文末给了我们自己的四档方案（GL renderer/显存 → CPU 核数 → 首局帧时兜底）。
   **别当实证引用的部分文中都标了推断。**
 - `music-mv.json` / `.workbuddy/tools/gen_music_mv.py` —— **哪些歌有 2D MV、有哪一版**。
-  358 首：只有原曲 158 / 只有セカイ 172 / 两版都有 28。两版在镜像上**同名**
-  `<id4>.usm`，本地靠 `mv/<id4>.usm` 与 `mv/<id4>_sekai.usm` 区分，播放器优先前者。
-  **别去试表外的歌**（404）。
+  358 首：只有原曲 158 / 只有セカイ 172 / 两版都有 28。两版在镜像上**同名**，
+  2026-12-03 起是 `<id4>.mp4`（之前是 `.usm`）；本地靠 `mv/<id4>.mp4|.usm` 与
+  `mv/<id4>_sekai.mp4|.usm` 区分，播放器优先原曲。**别去试表外的歌**（404）。
 - `music-categories.json` / `.workbuddy/tools/gen_music_categories.py` —— **哪些歌有 3D / 2D /
   原曲 MV**（master `musicCategories` 导出，479 首）。筛选弹窗的 MV 那一段就靠它；
   表里没有的歌（日服 241/290、国服 17 首）按"没有任何 MV"处理。见 `SELECT-FILTER.md` §8。

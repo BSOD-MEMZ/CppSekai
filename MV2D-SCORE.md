@@ -13,9 +13,9 @@
 
 | 问题 | 答案 |
 |---|---|
-| 2D MV 怎么放的 | CriWare Sofdec2（CriMana）播 `.usm`，按 `trunc(fps × 秒)` seek，**不是** Unity VideoPlayer |
+| 2D MV 怎么放的 | 游戏里是 CriWare Sofdec2（CriMana）播 `.usm`，按 `trunc(fps × 秒)` seek，**不是** Unity VideoPlayer；镜像 2026-12-03 起改发 H.264 `.mp4`，两种我们都能解 |
 | 现在下载谱面的源 | unipjsk（日服）/ sekai.best（国服独占），`chartdl.exe` 就用这两个 |
-| 那些站有 2D MV 吗 | **unipjsk 和 sekai.best 都没有**；`storage.exmeaning.com` 有，**186 首** |
+| 那些站有 2D MV 吗 | **unipjsk 和 sekai.best 都没有**；`storage.exmeaning.com` 有，2026-11-15 是 186 首原曲（12-03 重建后 163 原曲 + 280 セカイ） |
 | 分数和综合力有关吗 | **强相关**：`基础分 = 综合力×4×levelFactor / Σ音符权重`（asm 铁证） |
 | 等级判定和综合力有关吗 | **无关**：S/A/B/C 线 = `基础值 × levelFactor`，只看难度等级（但分数受综合力影响） |
 
@@ -162,16 +162,21 @@ StageInfo / CameraInfo / PostEffectInfo / CutinInfo
 第三个是 `D:\Dev\pjskassets\download_assets.py` 用的，覆盖 14777 个 bundle 组，
 **是唯一带 2D MV 的公开镜像**。
 
-### 真实 URL（已 HEAD 验证 200）
+### 真实 URL（2026-12-03 实测）
 
 ```
+# 现在：H.264 mp4（和 usm 同一个目录、同样的文件名）
+https://storage.exmeaning.com/sekai-jp-assets/live/2dmode/original_mv/{id4}/{id4}.mp4
+https://storage.exmeaning.com/sekai-jp-assets/live/2dmode/sekai_mv/{id4}/{id4}.mp4
+# 2026-12-03 之前：Sofdec2 usm（现在这些 URL 全部 404）
 https://storage.exmeaning.com/sekai-jp-assets/live/2dmode/original_mv/{id4}/{id4}.usm
-https://storage.exmeaning.com/sekai-jp-assets/live/2dmode/original_mv/{id4}/moviebundlebuilddata.json
 https://storage.exmeaning.com/sekai-jp-assets/live/2dmode/background/default/default.png
 ```
 
 - `{id4}` 是 4 位补零的 musicId（`0036` = ミラクルペイント）。
-- usm 大小量级 **10~40 MB**（0036 = 19,545,888 B）。
+- mp4 的规格和原 usm 一致：**576x328、24fps、yuv420p、H.264 High、无音轨**
+  （2D MV 在游戏里就渲染成这么大，不是镜像降质）。
+- 大小 **20~50 MB**（0036 original = 31,266,962 B；sekai = 51,333,214 B）。
 - `background/default/default.png`（1.16 MB）是**2D 模式没有 MV 时的兜底背景** —— 对应
   `Background2DView.jacketModeRoot` 之外的底图。
 
@@ -181,12 +186,18 @@ https://storage.exmeaning.com/sekai-jp-assets/live/2dmode/background/default/def
 
 | 目录 | 是什么 | 数量 |
 |---|---|---|
-| `original_mv/` | 原曲 MV（原曲编排） | 186 |
-| `sekai_mv/` | セカイ MV（游戏默认那版） | 200 |
+| `original_mv/` | 原曲 MV（原曲编排） | 186（2026-11-15；12-03 重建后 163） |
+| `sekai_mv/` | セカイ MV（游戏默认那版） | 200（2026-11-15；12-03 重建后 280） |
 
 合起来 **358 首**有 MV（只有原曲 158 / 只有セカイ 172 / 两版都有 28），
 清单见仓库根的 `music-mv.json`（`.workbuddy/tools/gen_music_mv.py` 生成）。
-因为它们都叫 `<id4>.usm`，本地必须分开存：原曲 `mv/<id4>.usm`、セカイ `mv/<id4>_sekai.usm`。
+因为它们都叫 `<id4>.<ext>`，本地必须分开存：原曲 `mv/<id4>.mp4|.usm`、
+セカイ `mv/<id4>_sekai.mp4|.usm`；播放器优先原曲，没有再退 `_sekai`。
+
+> **2026-12-03 镜像重建**（目录列表里的 `published_version` 是 `7.1.0.100-…`）：
+> 文件统一从 `.usm` 换成 `.mp4`，原曲目录从 186 个变成 163 个、セカイ从 200 涨到 280。
+> 也就是说 `music-mv.json` 里的 358 首中约 32 首现在下不到（`.mp4`/`.usm` 都 404），
+> 同时镜像多出的新歌表里还没有。表是 11-15 的快照，必要时用目录列表重新生成。
 
 #### 旧记录（只剩 original_mv 时的数字）
 
@@ -202,7 +213,7 @@ print(len(ids))
 PY
 ```
 
-### `moviebundlebuilddata.json` 的真身（233 字节）
+### `moviebundlebuilddata.json` 的真身（历史，现在已不提供）
 
 ```json
 {"m_Name":"MovieBundleBuildData",
@@ -213,14 +224,15 @@ PY
 注意 **`usmFileName` 带 `.bytes` 后缀** —— 官方是把 usm 当 TextAsset 打的包，
 `MovieManager.Save(index, totalbyte, usmFileName, outputFilePath, loader)` 把它写成
 `.usm` 再喂 CriMana。我们自己下的时候直接把 `/0036.usm` 存盘即可，不用管 `.bytes`。
+2026-12-03 起目录里只剩 `0036.mp4`，这个 json 也不再发布。
 
-### 也可以用 API 列/拿
+### 用目录列表查文件（旧 API 已 404）
 
 ```bash
-# 列某个 bundle 里的文件（返回真实 url / size / sha256 / version）
-curl -s "https://storage.exmeaning.com/api/assets/bundle-files?server=jp&path=live/2dmode/original_mv/0036&limit=10"
-# 列某个前缀下的 bundle
-curl -s "https://storage.exmeaning.com/api/assets/bundles?server=jp&path=live/2dmode&limit=50"
+# 一个 id 下的文件：{name, sha256, size, media_type}
+curl -s "https://storage.exmeaning.com/sekai-jp-assets/live/2dmode/original_mv/0036/"
+# 有哪些 id（directories 数组）
+curl -s "https://storage.exmeaning.com/sekai-jp-assets/live/2dmode/original_mv/"
 ```
 
 ## 1.7b 「MV 上面那层纹理」查清了（2026-11-15）
@@ -531,7 +543,7 @@ levelFactor = 1 + max(0, lv-5) × 0.005
 | BGM | unipjsk | `https://assets.unipjsk.com/ondemand/music/long/{asset}/{asset}.mp3` |
 | 曲绘 | unipjsk | `https://assets.unipjsk.com/startapp/music/jacket/{stem}/{stem}.png` |
 | 国服独占（id ≥ 11000） | sekai.best | `https://storage.sekai.best/sekai-cn-assets/...`（同 unipjsk 布局） |
-| **2D MV（usm）** | **exmeaning** | `https://storage.exmeaning.com/sekai-jp-assets/live/2dmode/original_mv/{id4}/{id4}.usm` |
+| **2D MV（mp4/usm）** | **exmeaning** | `https://storage.exmeaning.com/sekai-jp-assets/live/2dmode/original_mv/{id4}/{id4}.mp4`（旧的 `.usm` 已 404） |
 | **2D MV 构建数据** | exmeaning | `.../{id4}/moviebundlebuilddata.json` |
 | 2D 无 MV 兜底背景 | exmeaning | `.../live/2dmode/background/default/default.png` |
 | master 各表 | sekai-world | `https://sekai-world.github.io/sekai-master-db-diff/{表名}.json` |

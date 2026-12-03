@@ -1,11 +1,12 @@
 // CppSekai - the 2D MV decoder.
 //
-// The official game plays these through CriWare Sofdec2 (CriMana); each song's
-// video is a .usm container holding one mpeg1 video stream and no audio
+// The official game plays these through CriWare Sofdec2 (CriMana). The mirror
+// used to publish the game's .usm (one mpeg1 video stream, no audio); on
+// 2026-12-03 it switched to H.264 .mp4, so both containers are accepted
 // (MV2D-SCORE.md 1.3/1.7). We decode with a **trimmed ffmpeg** built by
-// tools/build_ffmpeg_min.sh: `--disable-everything` plus only usm demuxer /
-// mpeg1 decoder / swscale, which is ~11 MB of static libs and links to a few MB
-// in the exe.
+// tools/build_ffmpeg_min.sh: `--disable-everything` plus only usm + mov
+// demuxers, mpeg1video + h264 decoders and swscale, which is ~13 MB of static
+// libs and links to a few MB in the exe.
 //
 // The API surface used here is deliberately tiny: open → pumpTo(frame) →
 // pixels(). Everything about *when* a frame should be shown lives in the caller
@@ -28,7 +29,7 @@ class VideoPlayer
     VideoPlayer(const VideoPlayer&) = delete;
     VideoPlayer& operator=(const VideoPlayer&) = delete;
 
-    // Opens `videoPath` (.usm) and decodes the first frame. `maxWidth` caps the
+    // Opens `videoPath` (.mp4 or .usm) and decodes the first frame. `maxWidth` caps the
     // RGBA output width; the aspect is preserved and the result is padded
     // (letterboxed) to a 16:9 buffer so every frame is the same byte count.
     bool open(const std::string& videoPath, int maxWidth, std::string& outError);

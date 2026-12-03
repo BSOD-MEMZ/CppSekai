@@ -5078,9 +5078,8 @@ int main(int argc, char** argv)
                             persistUserData();
                         }
                         // 演出背景（设置 > 演出 > MV）。对应原作
-                        // LiveSettingData.LiveModeType：2D MV 走 CriMana 播 .usm，
-                        // 没有 2D MV 的歌退回封面 —— 我们这两种目前都退回封面，
-                        // 等 VideoPlayer 接上 ffmpeg 之后 2D MV 才真的出画面。
+                        // LiveSettingData.LiveModeType：2D MV 播 .mp4 / .usm，
+                        // 没有 2D MV 的歌退回封面。
                         colSet(1);
                         ui::sectionLabel("MV", w);
                         colSet(1);
@@ -11226,10 +11225,10 @@ int main(int argc, char** argv)
             // ----------------------------------------------------------
             // 2D MV（设置 > 演出 > MV = 2D MV）
             //
-            // 盘上放的是这首歌的 .usm（Sofdec2 容器，里面一条 mpeg1 视频流、
-            // 没有音频），由子进程 ffmpeg 解成 RGBA 喂回来再传纹理 —— 不链接
-            // LGPL 库，进程边界就是许可边界（见 platform/VideoPlayer.hpp）。
-            // 路径约定：<谱面目录>/mv/<id4>.usm（chartdl --mv 下的就是这里）。
+            // 盘上放的是这首歌的 2D MV：镜像现在给 H.264 `.mp4`，老下载是
+            // Sofdec2 `.usm`（里面一条 mpeg1 视频流、没有音频）。两种都由
+            // VideoPlayer 用裁剪过的 ffmpeg 解成 RGBA 再传纹理。
+            // 路径约定：<谱面目录>/mv/<id4>.mp4|.usm（chartdl 下的就是这里）。
             // ----------------------------------------------------------
             if (userSettings.mvMode == 2) {
                 if (mvOpenedFor != session.entry.susPath) {
@@ -11239,28 +11238,37 @@ int main(int argc, char** argv)
                     if (session.entry.musicId > 0) {
                         char id4[8] = {0};
                         std::snprintf(id4, sizeof(id4), "%04d", session.entry.musicId);
-                        // chartdl 下两种版本：原曲 mv/<id4>.usm、セカイ mv/<id4>_sekai.usm。
+                        // chartdl 下两种版本：原曲 mv/<id4>.*、セカイ mv/<id4>_sekai.*。
                         // 优先原曲（原作 2D 模式默认也是 original），没有再退セカイ。
+                        // 扩展名先 .mp4 再 .usm：镜像在 2026-12-03 把 2D MV 从
+                        // Sofdec2 .usm 换成了 H.264 .mp4，老的 .usm 仍然能播。
                         const std::filesystem::path mvDir =
                             std::filesystem::path(path_utf8::widen(session.entry.susPath))
                                 .parent_path()
                             / "mv";
-                        std::filesystem::path mvFile = mvDir / (std::string(id4) + ".usm");
+                        std::filesystem::path mvFile;
                         {
                             std::error_code mvEc;
-                            if (!std::filesystem::exists(mvFile, mvEc)) {
-                                const std::filesystem::path alt =
-                                    mvDir / (std::string(id4) + "_sekai.usm");
-                                if (std::filesystem::exists(alt, mvEc)) {
-                                    mvFile = alt;
+                            for (const char* suffix : {"", "_sekai"}) {
+                                for (const char* ext : {".mp4", ".usm"}) {
+                                    const std::filesystem::path candidate =
+                                        mvDir / (std::string(id4) + suffix + ext);
+                                    if (std::filesystem::exists(candidate, mvEc)) {
+                                        mvFile = candidate;
+                                        break;
+                                    }
+                                }
+                                if (!mvFile.empty()) {
+                                    break;
                                 }
                             }
                         }
-                        const std::string mvUtf8 = path_utf8::fromPath(mvFile);
-                        const char* hint = std::getenv("CPSEKAI_FFMPEG");
                         std::string mvErr;
-                        (void)hint;
-                        if (mvPlayer.open(mvUtf8, 640, mvErr)) {
+                        if (mvFile.empty()) {
+                            renderer.setBackgroundVideo(false);
+                            platform::logf(platform::LogPlay,
+                                "[mv] skipped: no mv/%s.mp4|.usm in the chart folder\n", id4);
+                        } else if (mvPlayer.open(path_utf8::fromPath(mvFile), 640, mvErr)) {
                             // 视频走「整帧适配」而不是封面的 cover-crop quad，
                             // 否则画面被放大裁掉一圈。
                             renderer.setBackgroundVideo(true);
@@ -11276,7 +11284,7 @@ int main(int argc, char** argv)
                     // Frame index from the EXACT container rate: rounding the
                     // rate to an int drifts ~4 frames over a 3-minute song.
                     // The MV file carries the same leading blank as the audio
-                    // (official mp3s start with ~9s of silence and the usm is
+                    // (official mp3s start with ~9s of silence and the mv is
                     // cut from the same master), so the video timeline is the
                     // AUDIO FILE position, not the chart clock: file pos =
                     // songTime + musicStartPos (+ user offset, same shift the

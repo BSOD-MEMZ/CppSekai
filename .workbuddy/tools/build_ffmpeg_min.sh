@@ -1,13 +1,18 @@
 #!/usr/bin/env bash
-# 造一份只认 usm + mpeg1 的 ffmpeg 静态库，给 CppSekai 的 2D MV 播放用。
+# 造一份只认 2D MV 容器/编码的 ffmpeg 静态库，给 CppSekai 的 2D MV 播放用。
+#
+# 两代资源都要能解：
+#   * 2026-12-03 之前镜像发的是游戏原包 `.usm`：usm demuxer + mpeg1video；
+#   * 之后同一目录换成了 H.264 `.mp4`（576x328 / 24fps）：mov demuxer + h264。
+# 其余仍然全关，比全量 ffmpeg 小一个数量级。
 #
 # 产物：third_party/ffmpeg-min/{include,lib}
-#   libavformat.a ~1.8 MB / libavcodec.a ~3.5 MB / libswscale.a ~2.9 MB / libavutil.a ~3.2 MB
-#   链接进 exe 之后只涨 ~1.8 MB（实测 5.65 MB → 7.41 MB）。
+#   libavformat.a / libavcodec.a / libswscale.a / libavutil.a（见构建日志）
+#   链接进 exe 只会涨几 MB（h264 解码器是这次新加的大头）。
 #
 # 为什么是自己编而不是下预编译：
 #   * 官方 build 全是全量，102 MB 起步；
-#   * 我们只要 usm demuxer + mpeg1video 解码 + swscale 的 YUV→RGBA，其余全关。
+#   * 我们只要 usm/mov demuxer、mpeg1video/h264 解码、swscale 的 YUV→RGBA。 
 #
 # 许可：configure 默认 --disable-gpl，产物是 **LGPL v2.1 or later**。
 #   本项目整体 AGPL-3.0 且开源，静态链接 LGPL 合规（满足"可重新链接"义务：
@@ -18,12 +23,22 @@
 #   **不需要** MSVC / MinGW / MSYS2 —— zig cc 同时充当 C 编译器和 ar。
 set -euo pipefail
 
+# ⚠ 和 build.sh 一样：zig 的全局缓存必须放 C 盘。D: 的文件系统不支持 zig
+#   缓存要的锁/操作，configure 的第一次链接测试就会**永久卡住**（2026-12-03 踩：
+#   zig cc -o test.exe 挂在那里 15 分钟，config.log 停在 "test_ld cc"）。
+export ZIG_GLOBAL_CACHE_DIR="${ZIG_GLOBAL_CACHE_DIR:-$LOCALAPPDATA/Temp/cppsekai-zig-cache}"
+export ZIG_LOCAL_CACHE_DIR="${ZIG_LOCAL_CACHE_DIR:-$ZIG_GLOBAL_CACHE_DIR/local}"
+
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 DL="$ROOT/build/dl"
 SRC="$ROOT/build/src"
 OUT="$ROOT/third_party/ffmpeg-min"
 ZIG="$ROOT/toolchain/zig014/zig-x86_64-windows-0.14.1/zig.exe"
-FFMPEG_VER=7.1
+# 7.1.x：都是同一个 release 分支，h264/mov 的 API 与 7.1 一致。用 Debian 的
+# pristine orig 包而不是 ffmpeg.org：后者的下载在境内常年只有十几 KB/s，
+# 11 MB 要十几分钟；TUNA 镜像几秒。换源只需覆盖 FFMPEG_TARBALL_URL。
+FFMPEG_VER=7.1.5
+FFMPEG_TARBALL_URL="${FFMPEG_TARBALL_URL:-https://mirrors.tuna.tsinghua.edu.cn/debian/pool/main/f/ffmpeg/ffmpeg_${FFMPEG_VER}.orig.tar.xz}"
 MAKE_VER=4.4.1
 
 mkdir -p "$DL" "$SRC"
@@ -40,7 +55,7 @@ export PATH="$ROOT/build/make/bin:$PATH"
 # ---- 2. ffmpeg 源码（tar 不认 xz，用 python 解）-----------------------------
 if [ ! -d "$SRC/ffmpeg-$FFMPEG_VER" ]; then
     echo "[2/4] fetch ffmpeg $FFMPEG_VER"
-    curl -sL -o "$DL/ffmpeg.tar.xz" "https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VER}.tar.xz"
+    curl -sL -o "$DL/ffmpeg.tar.xz" "$FFMPEG_TARBALL_URL"
     python - "$DL/ffmpeg.tar.xz" "$SRC" <<'PY'
 import lzma, sys, tarfile
 with lzma.open(sys.argv[1]) as f, tarfile.open(fileobj=f) as t:
@@ -67,8 +82,11 @@ export TMPDIR="$(cygpath -m "$ROOT/build/tmp")"
     --disable-everything --disable-programs --disable-doc --disable-network \
     --disable-autodetect --disable-asm --enable-static --disable-shared \
     --enable-demuxer=usm \
+    --enable-demuxer=mov \
     --enable-decoder=mpeg1video \
+    --enable-decoder=h264 \
     --enable-parser=mpegvideo \
+    --enable-parser=h264 \
     --enable-protocol=file,pipe \
     --enable-filter=scale,format,null,anull \
     --enable-swscale --enable-avcodec --enable-avformat --enable-avutil

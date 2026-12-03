@@ -1,6 +1,8 @@
 // CppSekai - 2D MV decoder, built on the trimmed ffmpeg from
-// tools/build_ffmpeg_min.sh (usm demuxer + mpeg1 decoder + swscale only).
-// See VideoPlayer.hpp for the shape and MV2D-SCORE.md 1.7 for the container.
+// tools/build_ffmpeg_min.sh (usm + mov demuxers, mpeg1video + h264 decoders,
+// swscale). See VideoPlayer.hpp for the shape and MV2D-SCORE.md 1.7 for the
+// containers: the mirror used to publish Sofdec2 .usm (mpeg1) and switched to
+// H.264 .mp4 on 2026-12-03, so both have to decode.
 #include "platform/VideoPlayer.hpp"
 
 #include "path_utf8.hpp"
@@ -55,7 +57,7 @@ bool VideoPlayer::open(const std::string& videoPath, int maxWidth, std::string& 
     const AVCodec* codec = avcodec_find_decoder(par->codec_id);
     if (codec == nullptr) {
         avformat_close_input(&fmt);
-        outError = "no decoder for the stream codec (is mpeg1video compiled in?)";
+        outError = "no decoder for the stream codec (is mpeg1video/h264 compiled in?)";
         return false;
     }
     AVCodecContext* dec = avcodec_alloc_context3(codec);

@@ -496,7 +496,7 @@
 | `downloader/chartdl.cpp:2349` | 数据来源与致谢 |
 | `downloader/chartdl.cpp:2350` | 谱面 / BGM / 曲绘：unipjsk（assets.unipjsk.com） |
 | `downloader/chartdl.cpp:2351` | 国服独占曲目：sekai.best（storage.sekai.best） |
-| `downloader/chartdl.cpp:2352` | 2D MV（.usm）：exmeaning（storage.exmeaning.com） |
+| `downloader/chartdl.cpp:2412` | 2D MV（.mp4 / .usm）：exmeaning（storage.exmeaning.com） |
 | `downloader/chartdl.cpp:2353` | 感谢以上镜像站，以及 sekai-world 的 master 镜像。 |
 | `downloader/chartdl.cpp:2355` | 确定 |
 | `downloader/chartdl.cpp:2356` | 取消 |

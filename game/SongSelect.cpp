@@ -433,13 +433,13 @@ namespace
 
     // -----------------------------------------------------------------
     // 2D MV badges are derived from the mv/ folder next to the charts
-    // (charts/mv/<id4>.usm = original, <id4>_sekai.usm = セカイ): the badge
-    // set follows what the player downloaded, NOT the master categories -
+    // (charts/mv/<id4>.mp4|.usm = original, <id4>_sekai.mp4|.usm = セカイ): the
+    // badge set follows what the player downloaded, NOT the master categories -
     // we do not render 3D MVs, so the master's yellow 3D badge would lie.
     // Collaboration labels come from music-collabs.json (official
     // musicCollaborations table).
     // -----------------------------------------------------------------
-    // mv/<id4>.usm lookups (songBadges) are relative to EVERY scanned chart
+    // mv/<id4>.* lookups (songBadges) are relative to EVERY scanned chart
     // root: chartCandidates holds several folders (build/charts plus an older
     // ..\charts), and letting the last candidate overwrite one global path made
     // the badges vanish whenever a later empty candidate had no mv/ folder.
@@ -1739,7 +1739,7 @@ std::vector<ChartEntry> scanChartFolder(const std::string& dir)
     if (dir.empty() || !fs::exists(root, ec) || !fs::is_directory(root, ec)) {
         return entries;
     }
-    // mv/<id4>.usm lookups (songBadges) are relative to the scan root - the
+    // mv/<id4>.* lookups (songBadges) are relative to the scan root - the
     // same convention the playback side uses (<chart dir>/mv/). Absolute so a
     // later cwd change cannot break the lookups. Only registered when the mv/
     // folder actually exists, so an empty candidate cannot shadow a real one.
@@ -4263,9 +4263,9 @@ namespace
             }
             capsule(r.x0, r.y0, r.x1, r.y1, IM_COL32(255, 255, 255, 255));
             // MV: only the modes this song actually has files for. `songBadges`
-            // checks charts/mv/<id4>.usm and <id4>_sekai.usm - both are 2D MVs,
-            // so mvMode 2 covers either; there is no 3D renderer, so mode 1 is
-            // never offered.
+            // checks charts/mv/<id4>.mp4|.usm and <id4>_sekai.mp4|.usm - both
+            // are 2D MVs, so mvMode 2 covers either; there is no 3D renderer, so
+            // mode 1 is never offered.
             const SongBadges& mb = songBadges(entry.musicId);
             const bool has2d = mb.original || mb.mv2d;
             if (mvMode == 1) {
@@ -4953,12 +4953,19 @@ const SongBadges& songBadges(int musicId)
     char id4[8] = {0};
     std::snprintf(id4, sizeof(id4), "%04d", musicId);
     std::error_code ec;
+    // `mv/<id4>.mp4` is what the mirror serves now; `.usm` is what older
+    // downloads left on disk. Both mean "this MV is here" (see main.cpp).
     for (const std::string& dir : gChartMvDirs) {
+        const fs::path base = toFsPath(dir);
+        const auto hasMv = [&](const char* suffix) {
+            return fs::exists(base / (std::string(id4) + suffix + ".mp4"), ec)
+                || fs::exists(base / (std::string(id4) + suffix + ".usm"), ec);
+        };
         if (!b.original) {
-            b.original = fs::exists(toFsPath(dir) / (std::string(id4) + ".usm"), ec);
+            b.original = hasMv("");
         }
         if (!b.mv2d) {
-            b.mv2d = fs::exists(toFsPath(dir) / (std::string(id4) + "_sekai.usm"), ec);
+            b.mv2d = hasMv("_sekai");
         }
         if (b.original && b.mv2d) {
             break;
@@ -6621,7 +6628,7 @@ int drawSongSelect(platform::Renderer& renderer, const std::vector<ChartEntry>& 
         // -237.2,39.4 -> centre y 104.6/144 = 72.6%, clearly LOWER, inset
         // 17.5px) for the selected card. Scaled by row height (48/144).
         // WHICH badges show is decided by the mv/ folder, not the master
-        // categories: original <id4>.usm -> blue 原曲, <id4>_sekai.usm ->
+        // categories: original <id4>.mp4|.usm -> blue 原曲, <id4>_sekai.mp4|.usm ->
         // green 2D MV. No 3D badge - we do not render 3D MVs.
         // Label style per the sprites: text filled with the badge border
         // colour (bl 102,204,255 / gn 119,238,221), sized ~0.56 of the badge.
@@ -6634,7 +6641,7 @@ int drawSongSelect(platform::Renderer& renderer, const std::vector<ChartEntry>& 
         // centre y_cell 147.6, right edge 17.5 inside and 39.4 above the
         // 230-tall card's bottom. Label TMP is 28.
         // WHICH badges show is decided by the mv/ folder, not the master
-        // categories: original <id4>.usm -> blue 原曲, <id4>_sekai.usm ->
+        // categories: original <id4>.mp4|.usm -> blue 原曲, <id4>_sekai.mp4|.usm ->
         // green 2D MV. No 3D badge - we do not render 3D MVs.
         const auto drawMvBadges = [&](const ImVec2& r0, const ImVec2& r1, bool highlight) {
             const SongBadges& badges = songBadges(g.musicId);

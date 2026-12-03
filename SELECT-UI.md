@@ -1024,7 +1024,7 @@ const std::string candidates[] = {
   （壁纸分支 + 压暗 + bg_common 图案 cover-fit / 玻璃模式直接透明）。之前把
   bg_common 拉伸满窗口，和上一屏不是一个背景。
 - MV：按 `songBadges(entry.musicId)` 的**实际文件**给选项 ——
-  `charts/mv/<id4>.usm` 或 `<id4>_sekai.usm` 存在才允许切到「2D MV」；一个都没有
+  `charts/mv/<id4>.mp4|.usm` 或 `<id4>_sekai.mp4|.usm` 存在才允许切到「2D MV」；一个都没有
   就只显示静态「无 MV」。没有 3D 渲染，所以「原曲 MV」档不出现。
 - AUTO：`bg_auto`（180×110 的 AUTO 底板）+ `bg_base_round_h56_wh` 九宫格轨道 +
   72×72 圆钮（On 中心 +47.5、Off −47.5，钮比轨道大 8px，和 prefab 一样）；

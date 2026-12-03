@@ -181,22 +181,29 @@ ls -la "$DIR"
 
 ### 5. 2D MV（**不在 unipjsk**，而且有**两个版本**）
 
-演出背景那套 2D MV 是 `.usm` 视频，unipjsk 和 sekai.best **都没有**（2026-11-15 实测 404）。
+演出背景那套 2D MV，unipjsk 和 sekai.best **都没有**（2026-11-15 实测 404）。
 唯一带它的公开镜像是 `storage.exmeaning.com`，而且分两个目录：
 
-| 版本 | 镜像路径 | 本地存成 |
+| 版本 | 镜像路径（2026-12-03 起） | 本地存成 |
 |---|---|---|
-| 原曲 MV（Original） | `.../live/2dmode/original_mv/<id4>/<id4>.usm` | `mv/<id4>.usm` |
-| セカイ MV（游戏默认） | `.../live/2dmode/sekai_mv/<id4>/<id4>.usm` | `mv/<id4>_sekai.usm` |
+| 原曲 MV（Original） | `.../live/2dmode/original_mv/<id4>/<id4>.mp4` | `mv/<id4>.mp4` |
+| セカイ MV（游戏默认） | `.../live/2dmode/sekai_mv/<id4>/<id4>.mp4` | `mv/<id4>_sekai.mp4` |
 
-> **两版文件名在镜像上完全一样**（都是 `<id4>.usm`），所以本地必须靠后缀区分，
-> 否则后下的会覆盖先下的。播放器优先读 `mv/<id4>.usm`，没有再退 `_sekai.usm`。
+> **2026-12-03：镜像把 2D MV 从游戏原包的 Sofdec2 `.usm`（mpeg1）转成了
+> H.264 `.mp4`**（同一目录、同样的 576x328 / 24fps），旧的 `.usm` URL 全部 404。
+> `chartdl` 先请求 `.mp4`，404 再回退 `.usm`；本地两种扩展名都认，老的下载不用重下。
+> 播放侧为此在 `ffmpeg-min` 里加了 mov demuxer + h264 解码器（见
+> [MV2D-SCORE.md](MV2D-SCORE.md) §1.7）。
+
+> **两版文件名在镜像上完全一样**（都是 `<id4>.<ext>`），所以本地必须靠后缀区分，
+> 否则后下的会覆盖先下的。播放器优先读原曲，没有再退 `_sekai`。
 
 覆盖范围（`music-mv.json`，由 `.workbuddy/tools/gen_music_mv.py` 生成）：
 
 - **358 首**有 MV —— 只有原曲 158 / 只有セカイ 172 / **两版都有 28**
-- 单首 **10~40 MB**
+- 单首 **20~50 MB**（mp4 与 usm 体积同量级）
 - 表格外的歌**根本没有 MV**，别去试（会 404）
+- 镜像会随游戏版本增删条目：目录里没有的 id，`:mp4` 和 `.usm` 都是 404
 
 ```bash
 # 只补 MV（谱面/BGM 已存在会自动 skip）
@@ -208,8 +215,8 @@ chartdl.exe --download 36 --mv          --out charts   # 两版都要
 GUI 里是工具栏右上角那个 **「不含 MV」下拉**（不含 / 原曲 / セカイ / 两个都要）。
 `--help` 里也有 `[--mv [original|sekai|both]]`。
 
-- 想列某个 id 有哪些文件：
-  `curl "https://storage.exmeaning.com/api/assets/bundle-files?server=jp&path=live/2dmode/original_mv/0036"`
+- 想列某个 id 有哪些文件（目录列表，旧 API 已 404）：
+  `curl "https://storage.exmeaning.com/sekai-jp-assets/live/2dmode/original_mv/0036/"`
 - 技术细节（CriMana、按帧 seek、seek 表、Vignette 暗角）见 [MV2D-SCORE.md](MV2D-SCORE.md)。
 
 ---

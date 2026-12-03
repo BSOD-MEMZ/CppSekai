@@ -1,7 +1,7 @@
-prefix=D:/Dev/CppSekai/build/ffmpeg-min
+prefix=D:/Dev/CppSekai/third_party/ffmpeg-min
 exec_prefix=${prefix}
-libdir=D:/Dev/CppSekai/build/ffmpeg-min/lib
-includedir=D:/Dev/CppSekai/build/ffmpeg-min/include
+libdir=D:/Dev/CppSekai/third_party/ffmpeg-min/lib
+includedir=D:/Dev/CppSekai/third_party/ffmpeg-min/include
 
 Name: libavutil
 Description: FFmpeg utility library

@@ -1,12 +1,12 @@
-prefix=D:/Dev/CppSekai/build/ffmpeg-min
+prefix=D:/Dev/CppSekai/third_party/ffmpeg-min
 exec_prefix=${prefix}
-libdir=D:/Dev/CppSekai/build/ffmpeg-min/lib
-includedir=D:/Dev/CppSekai/build/ffmpeg-min/include
+libdir=D:/Dev/CppSekai/third_party/ffmpeg-min/lib
+includedir=D:/Dev/CppSekai/third_party/ffmpeg-min/include
 
 Name: libavformat
 Description: FFmpeg container format library
-Version: 61.7.100
-Requires: libavcodec >= 61.19.100, libavutil >= 59.39.100
+Version: 61.7.103
+Requires: libavcodec >= 61.19.101, libavutil >= 59.39.100
 Requires.private: 
 Conflicts:
 Libs: -L${libdir}  -lavformat -lm -latomic

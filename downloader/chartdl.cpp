@@ -744,6 +744,12 @@ struct Job
 {
     std::string url;
     fs::path path;
+    // Tried when `url` answers 404, writing to `fallbackPath`. Only the 2D MV
+    // jobs use it (`.mp4` -> `.usm`, see mvUrl): the mirror changed container
+    // format, and a song that was only ever published as .usm should still be
+    // downloadable instead of showing a bare 404.
+    std::string fallbackUrl;
+    fs::path fallbackPath;
     JobState state = JobState::Waiting;
     long long bytes = 0;
     long long total = 0;
@@ -816,12 +822,14 @@ fs::path jacketPath(const fs::path& dir, const Song& song)
     return dir / (id4(song.id) + ".png");
 }
 
-// MV 统一放 <charts>/mv/<id4>.usm，演奏那边就按这个路径找。
-fs::path mvPath(const fs::path& dir, const Song& song, bool sekai)
+// MV 统一放 <charts>/mv/<id4><ext>，演奏那边两种扩展名都认（见 main.cpp 的
+// mv 打开处）。镜像在 2026-12-03 起把 2D MV 从 .usm 换成了 .mp4，所以新下载
+// 落 .mp4；.usm 仍然接受，老库里的文件不用重下。
+fs::path mvPath(const fs::path& dir, const Song& song, bool sekai, const char* ext = ".mp4")
 {
-    // 镜像上两版同名，本地必须分开：原曲 <id4>.usm / セカイ <id4>_sekai.usm。
-    // 播放器优先读前者，没有才回退后者（见 main.cpp 的 mv 打开处）。
-    return dir / "mv" / (id4(song.id) + (sekai ? "_sekai" : "") + ".usm");
+    // 镜像上两版同名，本地必须分开：原曲 <id4>.<ext> / セカイ <id4>_sekai.<ext>。
+    // 播放器优先读前者，没有才回退后者。
+    return dir / "mv" / (id4(song.id) + (sekai ? "_sekai" : "") + ext);
 }
 
 // The sidecar. Named here rather than inline in writeSidecar so the two places
@@ -865,13 +873,16 @@ std::string audioUrl(const VocalVersion& version, int id)
     return "https://assets.unipjsk.com/ondemand/music/long/" + asset + "/" + asset + ".mp3";
 }
 
-// 两个版本的 2D MV 在镜像上是两个目录，文件同名（都是 <id4>.usm），
-// 所以本地也必须分开存：原曲 -> mv/<id4>.usm，セカイ -> mv/<id4>_sekai.usm。
-std::string mvUrl(const Song& song, bool sekai)
+// 两个版本的 2D MV 在镜像上是两个目录，文件同名，所以本地也必须分开存。
+//
+// 2026-12-03 起镜像把 2D MV 从 Sofdec2 `.usm` 转成了 H.264 `.mp4`（同一目录、
+// 同样 576x328 / 24fps，只是换了容器和编码）。先请求 `.mp4`，404 再回退 `.usm`：
+// 镜像仍留着的旧文件、以及手上有老备份的人都能继续用。
+std::string mvUrl(const Song& song, bool sekai, const char* ext)
 {
     const char* sub = sekai ? "sekai_mv" : "original_mv";
     return std::string("https://storage.exmeaning.com/sekai-jp-assets/live/2dmode/") + sub
-        + "/" + id4(song.id) + "/" + id4(song.id) + ".usm";
+        + "/" + id4(song.id) + "/" + id4(song.id) + ext;
 }
 
 std::string jacketUrl(const Song& song)
@@ -895,7 +906,7 @@ struct SongFiles
 {
     bool chart[5] = {false, false, false, false, false};
     bool jacket = false;
-    // 已下载的 2D MV：mv/<id4>.usm（原曲）/ mv/<id4>_sekai.usm（セカイ）
+    // 已下载的 2D MV：mv/<id4>.mp4|.usm（原曲）/ mv/<id4>_sekai.mp4|.usm（セカイ）
     bool mvOriginal = false;
     bool mvSekai = false;
     bool sidecar = false;
@@ -955,8 +966,10 @@ std::vector<SongFiles> scanDownloaded(const std::vector<Song>& songs, const fs::
             files.wantCharts += song.levels[static_cast<std::size_t>(d)] > 0 ? 1 : 0;
         }
         files.jacket = has(id4(song.id) + ".png");
-        files.mvOriginal = mvHas(id4(song.id) + ".usm");
-        files.mvSekai = mvHas(id4(song.id) + "_sekai.usm");
+        // Both containers count as "the MV is here": .mp4 is what the mirror
+        // serves now, .usm is what older downloads left behind.
+        files.mvOriginal = mvHas(id4(song.id) + ".mp4") || mvHas(id4(song.id) + ".usm");
+        files.mvSekai = mvHas(id4(song.id) + "_sekai.mp4") || mvHas(id4(song.id) + "_sekai.usm");
         files.sidecar = has(id4(song.id) + ".json");
         for (std::size_t v = 0; v < song.vocals.size(); ++v) {
             const std::string asset = song.vocals[v].asset.empty() ? id4(song.id) + "_01"
@@ -1019,7 +1032,8 @@ void queueSong(const Song& song, const Request& request, const fs::path& dir, bo
 {
     std::error_code ec;
     fs::create_directories(dir, ec);
-    auto add = [&](const std::string& url, const fs::path& path) {
+    auto add = [&](const std::string& url, const fs::path& path,
+                   const std::string& fallbackUrl = {}, const fs::path& fallbackPath = {}) {
         std::lock_guard<std::mutex> lock(gJobMutex);
         // One file, one job. A path can legitimately be asked for twice - the
         // 下载内容 panel can hand out the same vocal index twice (see the guard
@@ -1035,6 +1049,8 @@ void queueSong(const Song& song, const Request& request, const fs::path& dir, bo
         Job job;
         job.url = url;
         job.path = path;
+        job.fallbackUrl = fallbackUrl;
+        job.fallbackPath = fallbackPath;
         if (!force && fileExists(path)) {
             job.state = JobState::Skipped;
             job.note = "already there";
@@ -1062,11 +1078,13 @@ void queueSong(const Song& song, const Request& request, const fs::path& dir, bo
     }
     if ((request.mv & 1) != 0 && song.mvOriginal) {
         fs::create_directories(dir / "mv", ec);
-        add(mvUrl(song, false), mvPath(dir, song, false));
+        add(mvUrl(song, false, ".mp4"), mvPath(dir, song, false, ".mp4"),
+            mvUrl(song, false, ".usm"), mvPath(dir, song, false, ".usm"));
     }
     if ((request.mv & 2) != 0 && song.mvSekai) {
         fs::create_directories(dir / "mv", ec);
-        add(mvUrl(song, true), mvPath(dir, song, true));
+        add(mvUrl(song, true, ".mp4"), mvPath(dir, song, true, ".mp4"),
+            mvUrl(song, true, ".usm"), mvPath(dir, song, true, ".usm"));
     }
     if (request.sidecar) {
         writeSidecar(dir, song, [&] {
@@ -1108,9 +1126,17 @@ void worker()
         // which would invalidate any reference held here.
         const std::string url = gJobs[index].url;
         const fs::path path = gJobs[index].path;
+        const std::string fallbackUrl = gJobs[index].fallbackUrl;
+        const fs::path fallbackPath = gJobs[index].fallbackPath;
+        // The 2D MV job asks for .mp4 and falls back to .usm when that 404s,
+        // so the file actually written (and its .part) has to be decided here
+        // rather than up front.
+        std::string targetUrl = url;
+        fs::path targetPath = path;
+        auto partPathFor = [](const fs::path& p) { return fs::path(p.native() + L".part"); };
         std::error_code ec;
-        fs::create_directories(path.parent_path(), ec);
-        const fs::path partPath = path.native() + L".part";
+        fs::create_directories(targetPath.parent_path(), ec);
+        fs::path partPath = partPathFor(targetPath);
         std::ofstream out(partPath, std::ios::binary);
         if (!out) {
             std::lock_guard<std::mutex> lock(gJobMutex);
@@ -1125,34 +1151,72 @@ void worker()
         // is already gone and get a request/read failure back. The retry drops
         // the cached connection and starts the file over; the .part is truncated
         // first so no half-written bytes survive into the fresh attempt.
-        for (int attempt = 0; attempt < 2 && !ok; ++attempt) {
-            if (attempt > 0) {
-                http::dropConnection();
-                out.close();
-                out.open(partPath, std::ios::binary | std::ios::trunc);
-                if (!out) {
+        const auto fetch = [&]() {
+            for (int attempt = 0; attempt < 2 && !ok; ++attempt) {
+                if (attempt > 0) {
+                    http::dropConnection();
+                    out.close();
+                    out.open(partPath, std::ios::binary | std::ios::trunc);
+                    if (!out) {
+                        break;
+                    }
+                    {
+                        std::lock_guard<std::mutex> lock(gJobMutex);
+                        gJobs[index].bytes = 0;
+                        gJobs[index].total = 0;
+                    }
+                    error.clear();
+                }
+                ok = http::get(targetUrl,
+                    [&](const char* data, size_t len, long long received, long long total) {
+                        out.write(data, static_cast<std::streamsize>(len));
+                        // Make progress visible on disk: a file that is still
+                        // in the ofstream buffer reads 0 bytes while a slow
+                        // transfer crawls, which looks like a hang.
+                        if (received == static_cast<long long>(len)
+                            || received % (256 * 1024) < static_cast<long long>(len)) {
+                            out.flush();
+                        }
+                        std::lock_guard<std::mutex> lock(gJobMutex);
+                        gJobs[index].bytes = received;
+                        gJobs[index].total = total;
+                        return !gCancel.load();
+                    },
+                    error);
+                // An HTTP status is a final answer (404 = this song has no such
+                // file), not a dead socket - do not retry it.
+                if (!ok && error.rfind("HTTP ", 0) == 0) {
                     break;
                 }
+            }
+        };
+        fetch();
+        // A 404 means "this mirror does not have that container", not "this song
+        // has no MV": the 2D MV mirror switched from .usm to .mp4 on 2026-12-03.
+        // The job carries the other URL and the path that belongs to it.
+        if (!ok && !fallbackUrl.empty() && error.rfind("HTTP 404", 0) == 0) {
+            out.close();
+            std::error_code removeEc;
+            fs::remove(partPath, removeEc);
+            targetUrl = fallbackUrl;
+            targetPath = fallbackPath;
+            partPath = partPathFor(targetPath);
+            {
+                // The queue row shows the path the job writes; it is the .usm
+                // one now, not the .mp4 the job started with.
+                std::lock_guard<std::mutex> lock(gJobMutex);
+                gJobs[index].path = targetPath;
+            }
+            fs::create_directories(targetPath.parent_path(), removeEc);
+            out.open(partPath, std::ios::binary | std::ios::trunc);
+            if (out) {
                 {
                     std::lock_guard<std::mutex> lock(gJobMutex);
                     gJobs[index].bytes = 0;
                     gJobs[index].total = 0;
                 }
                 error.clear();
-            }
-            ok = http::get(url,
-                [&](const char* data, size_t len, long long received, long long total) {
-                    out.write(data, static_cast<std::streamsize>(len));
-                    std::lock_guard<std::mutex> lock(gJobMutex);
-                    gJobs[index].bytes = received;
-                    gJobs[index].total = total;
-                    return !gCancel.load();
-                },
-                error);
-            // An HTTP status is a final answer (404 = this song has no such
-            // file), not a dead socket - do not retry it.
-            if (!ok && error.rfind("HTTP ", 0) == 0) {
-                break;
+                fetch();
             }
         }
         out.close();
@@ -1167,13 +1231,13 @@ void worker()
         }
         if (ok && !gCancel.load()) {
             std::error_code renameEc;
-            fs::remove(path, renameEc);
-            fs::rename(partPath, path, renameEc);
-            logLine("[ok]   " + pathText(path.filename()));
+            fs::remove(targetPath, renameEc);
+            fs::rename(partPath, targetPath, renameEc);
+            logLine("[ok]   " + pathText(targetPath.filename()));
         } else {
             std::error_code removeEc;
             fs::remove(partPath, removeEc);
-            logLine("[fail] " + pathText(path.filename()) + "  " + error);
+            logLine("[fail] " + pathText(targetPath.filename()) + "  " + error);
         }
     }
     // Only the last worker to leave may declare the queue finished: with a pool
@@ -1913,11 +1977,14 @@ namespace
         }
         targets.push_back(jacketPath(dir, song));
         targets.push_back(sidecarPath(dir, song.id));
-        // 2D MV (mv/<id4>.usm / mv/<id4>_sekai.usm) is part of this song too.
+        // 2D MV (mv/<id4>[_sekai].mp4 or .usm) is part of this song too.
         // Left behind, a stale MV made the next download of the same song claim
-        // the MV was already there, so a delete has to take it as well.
-        targets.push_back(mvPath(dir, song, false));
-        targets.push_back(mvPath(dir, song, true));
+        // the MV was already there, so a delete has to take it as well - both
+        // containers, because the mirror switched .usm -> .mp4.
+        targets.push_back(mvPath(dir, song, false, ".mp4"));
+        targets.push_back(mvPath(dir, song, false, ".usm"));
+        targets.push_back(mvPath(dir, song, true, ".mp4"));
+        targets.push_back(mvPath(dir, song, true, ".usm"));
 
         std::size_t removed = 0;
         long long freed = 0;
@@ -2349,7 +2416,7 @@ namespace
                 create(L"BUTTON", L"数据来源与致谢", BS_GROUPBOX, -1, left, group3Y, width, group3H);
                 credit(0, L"谱面 / BGM / 曲绘：unipjsk（assets.unipjsk.com）");
                 credit(1, L"国服独占曲目：sekai.best（storage.sekai.best）");
-                credit(2, L"2D MV（.usm）：exmeaning（storage.exmeaning.com）");
+                credit(2, L"2D MV（.mp4 / .usm）：exmeaning（storage.exmeaning.com）");
                 credit(3, L"感谢以上镜像站，以及 sekai-world 的 master 镜像。");
 
                 create(L"BUTTON", L"确定", BS_DEFPUSHBUTTON, kIdSetOk, dp(20), buttonY, dp(120), dp(30));
