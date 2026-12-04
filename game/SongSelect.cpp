@@ -1874,6 +1874,21 @@ std::vector<ChartEntry> scanChartFolder(const std::string& dir)
         platform::logf(platform::LogSelect, "[scan] %d chart(s): header %.0f ms, sidecar %.0f ms\n", scanned, headerMs, metadataMs);
         std::fflush(stdout);
     }
+    // "有谱没歌"是静音的，玩家只会听到"没有 BGM"而说不出哪一首；一行汇总让日志
+    // 直接指出来（选曲试听和演奏都靠 bgmPath，空了就是全静音）。
+    {
+        int noBgm = 0;
+        for (const ChartEntry& e : entries) {
+            if (e.bgmPath.empty()) {
+                ++noBgm;
+            }
+        }
+        if (noBgm > 0) {
+            platform::logf(platform::LogSelect, "[select] %d of %d chart(s) have no audio next to them\n", noBgm,
+                static_cast<int>(entries.size()));
+            std::fflush(stdout);
+        }
+    }
     return entries;
 }
 // ---------------------------------------------------------------------------
@@ -3250,11 +3265,39 @@ namespace
     // 选曲页的背景（壁纸 / 玻璃 / bg_common 图案 + 压暗 + 慢速光斑）。最终确认页
     // 必须原样继承这一层 —— 之前它自己把 bg_common 拉伸到窗口，既没有 cover-fit
     // 也没有压暗，和上一屏明显不是一个背景。抽成一个函数，两边共用。
+    //
+    // 玻璃模式（bgStyle 2）：**别的地方都不画，只画 bg_common 底纹**。
+    // 2026-12-04 用户要求："选曲界面的玻璃上面要覆盖一层 bg_common 底纹，
+    // 演出时和之前一样纯玻璃就行"。所以这层只在选曲 / 最终确认页（两页共用这一个
+    // 函数），演奏页由 main 直接 renderFrame，仍然是纯玻璃（那里根本没有背景板）。
+    // 这张图自带 alpha（实测 102~184），压上去以后桌面照样透得出来，不会把 Aero
+    // 玻璃盖死；壁纸分支给它的 110 是"叠在已经压暗的壁纸上"的分量，玻璃下用原图。
     void drawSelectBackground(platform::Renderer& renderer, ImDrawList* dl, float w, float h,
         float timeSec)
     {
-        const bool drawFill = !gSelectFillDisabled;
-        if (!drawFill) {
+        // bg_common 图案铺满（cover-fit）。壁纸 / 纯图案 / 玻璃三个分支共用，
+        // 免得三份一样的长相各自漂移。返回 false = 贴图没加载出来。
+        const auto pattern = [&](ImU32 tint) {
+            const GLuint patternTex = selectBgTex(renderer, "bg_common");
+            if (patternTex == 0) {
+                return false;
+            }
+            constexpr float kPatternAspect = 2048.0f / 1261.0f; // measured sprite size
+            const float dstAspect = w / h;
+            float dw = w;
+            float dh = h;
+            if (kPatternAspect > dstAspect) {
+                dw = h * kPatternAspect;
+            } else {
+                dh = w / kPatternAspect;
+            }
+            const ImVec2 p0((w - dw) * 0.5f, (h - dh) * 0.5f);
+            dl->AddImage(reinterpret_cast<ImTextureID>(static_cast<std::uintptr_t>(patternTex)),
+                p0, ImVec2(p0.x + dw, p0.y + dh), ImVec2(0, 0), ImVec2(1, 1), tint);
+            return true;
+        };
+        if (gSelectFillDisabled) {
+            pattern(IM_COL32(255, 255, 255, 255));
             return;
         }
         if (gSelectBackdropTex != 0 && gSelectBackdropW > 0 && gSelectBackdropH > 0) {
@@ -3274,48 +3317,17 @@ namespace
                 const int alpha = static_cast<int>(std::clamp(gSelectBackdropDim, 0.0f, 1.0f) * 255.0f);
                 dl->AddRectFilled(ImVec2(0, 0), ImVec2(w, h), IM_COL32(8, 10, 24, alpha));
             }
-            const GLuint patternTex = selectBgTex(renderer, "bg_common");
-            if (patternTex != 0) {
-                constexpr float kPatternAspect = 2048.0f / 1261.0f;
-                const float dstAspect = w / h;
-                float dw = w;
-                float dh = h;
-                if (kPatternAspect > dstAspect) {
-                    dw = h * kPatternAspect;
-                } else {
-                    dh = w / kPatternAspect;
-                }
-                const ImVec2 p0((w - dw) * 0.5f, (h - dh) * 0.5f);
-                dl->AddImage(reinterpret_cast<ImTextureID>(static_cast<std::uintptr_t>(patternTex)),
-                    p0, ImVec2(p0.x + dw, p0.y + dh), ImVec2(0, 0), ImVec2(1, 1),
-                    IM_COL32(255, 255, 255, 110));
-            }
-        } else {
-            const GLuint patternTex = selectBgTex(renderer, "bg_common");
-            if (patternTex != 0) {
-                constexpr float kPatternAspect = 2048.0f / 1261.0f;
-                const float dstAspect = w / h;
-                float dw = w;
-                float dh = h;
-                if (kPatternAspect > dstAspect) {
-                    dw = h * kPatternAspect;
-                } else {
-                    dh = w / kPatternAspect;
-                }
-                const ImVec2 p0((w - dw) * 0.5f, (h - dh) * 0.5f);
-                dl->AddImage(reinterpret_cast<ImTextureID>(static_cast<std::uintptr_t>(patternTex)),
-                    p0, ImVec2(p0.x + dw, p0.y + dh));
-            } else {
-                dl->AddRectFilledMultiColor(ImVec2(0, 0), ImVec2(w, h),
-                    IM_COL32(30, 26, 58, 255), IM_COL32(52, 40, 88, 255),
-                    IM_COL32(20, 18, 40, 255), IM_COL32(46, 36, 78, 255));
-                const float glowX = w * (0.5f + 0.35f * std::sin(timeSec * 0.25f));
-                dl->AddCircleFilled(ImVec2(glowX, h * 0.35f), h * 0.6f,
-                    IM_COL32(120, 130, 230, 30), 64);
-            }
+            pattern(IM_COL32(255, 255, 255, 110));
+        } else if (!pattern(IM_COL32(255, 255, 255, 255))) {
+            // No sprite at all (packaged without assets): the old wash.
+            dl->AddRectFilledMultiColor(ImVec2(0, 0), ImVec2(w, h),
+                IM_COL32(30, 26, 58, 255), IM_COL32(52, 40, 88, 255),
+                IM_COL32(20, 18, 40, 255), IM_COL32(46, 36, 78, 255));
+            const float glowX = w * (0.5f + 0.35f * std::sin(timeSec * 0.25f));
+            dl->AddCircleFilled(ImVec2(glowX, h * 0.35f), h * 0.6f,
+                IM_COL32(120, 130, 230, 30), 64);
         }
     }
-
 
     // -------------------------------------------------------------------------
     // 页面转场：选曲列表 <-> 最终确认页（2026-11-22）
@@ -4842,16 +4854,63 @@ std::string vocalAudioPath(const ChartEntry& entry, int index)
     return audioFileExists(file) ? fromFsPath(file) : std::string();
 }
 
+// 官方音频文件名兜底：`se_/vs_/an_/cl_<id4>_<nn>.mp3`。
+//
+// 这些名字平时是 music-vocals.json 给的（VocalVersion::asset），但那张表
+// **可能不在**：build.sh 以前只把 musics/levels/collabs 三张复制进 build/，
+// 于是开发布局（在 build/ 里直接跑 exe）里这张表根本不存在。后果不是"少了版本
+// 切换栏"那么轻——只有官方音频、没有 `<id4>.mp3` 的谱面（unipjsk/chartdl 下的
+// 绝大多数）会算出**空 bgmPath**：选曲试听静音、整局演奏也静音，而 SE 照响。
+// 2026-12-04 用户报的「Win7 上无法播放 bgm（SE 正常）」就是这个（日志里那几行
+// `[select] vocal song=... versions=0`），和系统版本毫无关系。
+// 有表的时候仍然走表（表里带歌手 / type，选哪一首由 defaultVocalIndex 决定）；
+// 这里只负责"表不在也不能没歌听"。
+std::string findOfficialAudio(const fs::path& dir, int musicId)
+{
+    if (musicId <= 0) {
+        return {};
+    }
+    char id4[8] = {0};
+    std::snprintf(id4, sizeof(id4), "%04d", musicId);
+    static const std::vector<std::string> kExt = {".mp3", ".wav", ".ogg", ".flac", ".m4a"};
+    // 顺序就是"默认版本"的偏好：se_ = セカイver（老的 `<id4>.mp3` 下载就是它，
+    // 也是 defaultVocalIndex 的默认选择），然后才是虚拟歌手 / 独唱 / 国服。
+    static const char* kPrefix[4] = {"se_", "vs_", "an_", "cl_"};
+    // 一次遍历（listing 已按名字排序，所以 `_01` 先于 `_02` 命中），记住优先级
+    // 最高的那个前缀：谱面扫描是每张谱一遍，别在这里做 4 次全表搜索。
+    std::string best;
+    int bestRank = 4;
+    for (const auto& file : folderListing(dir)) {
+        if (!hasExtension(file.first, kExt)) {
+            continue;
+        }
+        for (int rank = 0; rank < 4 && rank < bestRank; ++rank) {
+            const std::string head = std::string(kPrefix[rank]) + id4 + "_";
+            if (file.first.size() > head.size() && file.first.compare(0, head.size(), head) == 0) {
+                best = file.second;
+                bestRank = rank;
+                break;
+            }
+        }
+        if (bestRank == 0) {
+            break; // セカイver 已经拿到了，没有更好的
+        }
+    }
+    return best;
+}
+
 void applyDefaultVocal(ChartEntry& entry)
 {
     if (!entry.bgmPath.empty()) {
         return;
     }
     const std::vector<VocalVersion> versions = availableVocals(entry);
-    if (versions.empty()) {
+    if (!versions.empty() && applyVocalVersion(entry, versions, defaultVocalIndex(entry.musicId, versions))) {
         return;
     }
-    applyVocalVersion(entry, versions, defaultVocalIndex(entry.musicId, versions));
+    // 表里的版本一个都没落地（表本身缺失，或者这首歌的文件都没下）：
+    // 退到文件名约定，别把一首本地明明有音频的歌判成"没有 BGM"。
+    entry.bgmPath = findOfficialAudio(toFsPath(entry.susPath).parent_path(), entry.musicId);
 }
 
 void loadMusicAliases(const std::string& path)
@@ -5035,6 +5094,11 @@ void loadMusicVocals(const std::string& path)
             gMusicVocals[musicId] = std::move(list);
         }
     }
+    // 一行计数：缺表时以前完全静默（版本切换栏和 BGM 兜底一起消失），
+    // 和 [collabs] / [aliases] 保持同一个口径。
+    platform::logf(platform::LogSelect, "[vocals] %d song(s) with vocal versions\n",
+        static_cast<int>(gMusicVocals.size()));
+    std::fflush(stdout);
 }
 
 // One 猜歌 option: the same capsule as ui::capsuleButton (halo shadow,
@@ -5371,77 +5435,9 @@ int drawSongSelect(platform::Renderer& renderer, const std::vector<ChartEntry>& 
         return action;
     }
 
-    // Background: the blurred desktop wallpaper when the player picked it,
-    // otherwise the built-in dark blue wash with a slow moving highlight.
-    // In glass mode (gSelectFillDisabled) neither is drawn - the window is left
-    // transparent there on purpose, and the floating shapes below are all that
-    // remains of the backdrop.
-    const bool drawFill = !gSelectFillDisabled;
-    if (drawFill && gSelectBackdropTex != 0 && gSelectBackdropW > 0 && gSelectBackdropH > 0) {
-        // "Cover" the window: scale so both sides are filled, centre it and let
-        // ImGui clip the overflow (the aspect of a wallpaper rarely matches).
-        const float srcAspect = static_cast<float>(gSelectBackdropW) / static_cast<float>(gSelectBackdropH);
-        const float dstAspect = w / h;
-        float dw = w;
-        float dh = h;
-        if (srcAspect > dstAspect) {
-            dw = h * srcAspect;
-        } else {
-            dh = w / srcAspect;
-        }
-        const ImVec2 p0((w - dw) * 0.5f, (h - dh) * 0.5f);
-        dl->AddImage(reinterpret_cast<ImTextureID>(static_cast<std::uintptr_t>(gSelectBackdropTex)),
-            p0, ImVec2(p0.x + dw, p0.y + dh));
-        if (gSelectBackdropDim > 0.0f) {
-            const int alpha = static_cast<int>(std::clamp(gSelectBackdropDim, 0.0f, 1.0f) * 255.0f);
-            dl->AddRectFilled(ImVec2(0, 0), ImVec2(w, h), IM_COL32(8, 10, 24, alpha));
-        }
-        // Official pattern sheet over the wallpaper, semi-transparent (the
-        // wallpaper stays readable underneath).
-        const GLuint patternTex = selectBgTex(renderer, "bg_common");
-        if (patternTex != 0) {
-            constexpr float kPatternAspect = 2048.0f / 1261.0f; // measured sprite size
-            const float dstAspect = w / h;
-            float dw = w;
-            float dh = h;
-            if (kPatternAspect > dstAspect) {
-                dw = h * kPatternAspect;
-            } else {
-                dh = w / kPatternAspect;
-            }
-            const ImVec2 p0((w - dw) * 0.5f, (h - dh) * 0.5f);
-            dl->AddImage(reinterpret_cast<ImTextureID>(static_cast<std::uintptr_t>(patternTex)),
-                p0, ImVec2(p0.x + dw, p0.y + dh), ImVec2(0, 0), ImVec2(1, 1),
-                IM_COL32(255, 255, 255, 110));
-        }
-    } else if (drawFill) {
-        // Official built-in fill (2026-11-15): the bg_common.png pattern sheet
-        // (2048x1261 halftone gradient from the UI atlas), cover-fit like the
-        // wallpaper branch above. Falls back to the old wash if the sprite is
-        // missing.
-        const GLuint patternTex = selectBgTex(renderer, "bg_common");
-        if (patternTex != 0) {
-            // Measured sprite size; loadUiTexture does not report dimensions.
-            constexpr float kPatternAspect = 2048.0f / 1261.0f;
-            const float dstAspect = w / h;
-            float dw = w;
-            float dh = h;
-            if (kPatternAspect > dstAspect) {
-                dw = h * kPatternAspect;
-            } else {
-                dh = w / kPatternAspect;
-            }
-            const ImVec2 p0((w - dw) * 0.5f, (h - dh) * 0.5f);
-            dl->AddImage(reinterpret_cast<ImTextureID>(static_cast<std::uintptr_t>(patternTex)),
-                p0, ImVec2(p0.x + dw, p0.y + dh));
-        } else {
-            dl->AddRectFilledMultiColor(ImVec2(0, 0), ImVec2(w, h),
-                IM_COL32(30, 26, 58, 255), IM_COL32(52, 40, 88, 255),
-                IM_COL32(20, 18, 40, 255), IM_COL32(46, 36, 78, 255));
-            const float glowX = w * (0.5f + 0.35f * std::sin(timeSec * 0.25f));
-            dl->AddCircleFilled(ImVec2(glowX, h * 0.35f), h * 0.6f, IM_COL32(120, 130, 230, 30), 64);
-        }
-    }
+    // 背景：壁纸 / bg_common 图案 / 玻璃模式下的底纹。选曲页和最终确认页
+    // 共用同一个 drawSelectBackground()（以前这里是第二份实现，两边各漂各的）。
+    drawSelectBackground(renderer, dl, w, h, timeSec);
 
     // 转场只淡"内容"，背景不淡：两页的背景是同一份像素，渐隐渐显时纹丝不动。
     const int pageFadeVtx0 = dl->VtxBuffer.Size;

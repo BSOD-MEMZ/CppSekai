@@ -191,5 +191,16 @@ cp -f musics.json build/ 2>/dev/null || true
 # Collaboration ribbon labels (JP + zh). The exe loads the copy next to itself
 # first, so a stale build/ file would shadow an edited root one.
 cp -f music-collabs.json build/ 2>/dev/null || true
+# ⚠ 其余四张一样要跟着走，缺一张就是一个功能整体失效，而且**没有日志**：
+#   music-vocals.json     —— 各个演唱版本的 asset 名（se_0138_01.mp3 这类）。
+#     少了它，只有官方音频文件、没有 <id4>.mp3 的谱面会**一首都没有 BGM**
+#     （选曲试听 + 演奏全静音），SE 却照响 —— 2026-12-04 用户报的
+#     「win7 上无法播放 bgm」就是这个（logs 里 `versions=0`）。
+#   music-categories.json —— 筛选弹窗的 MV 段全空。
+#   music-aliases.json    —— 搜索不认社区别名。
+#   music-mv.json         —— 只给工具用，跟着发不影响运行期。
+cp -f music-vocals.json build/ 2>/dev/null || true
+cp -f music-categories.json build/ 2>/dev/null || true
+cp -f music-aliases.json build/ 2>/dev/null || true
 
 echo "build OK -> $GAME_OUT"

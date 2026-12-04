@@ -10,6 +10,15 @@
   `--charts` → `exe\charts` → `exe\..\charts` → `./charts`，取第一个有谱面的。
 - 音频对齐：官服 mp3 开头有静音填充（fillerSec≈9s），谱面 tick0 在静音之后。优先级：
   sidecar json `fillerSec`/`offset`(ms) > 自动静音检测 > 0；`--filler`/`--offset` 可覆盖。
+- **谱面的 BGM 从哪儿来（2026-12-04 修）**：`<stem>.mp3`（老下载）→ `music-vocals.json`
+  给的官方版本名（`se_0138_01.mp3` / `vs_` / `an_` / `cl_`，选哪个见 `defaultVocalIndex`）
+  → **文件名兜底 `findOfficialAudio()`**（表不在时按 id 直接扫目录，`se_` 优先）。
+  最后一档是这轮加的：`build.sh` 以前只把 `musics/levels/collabs` 复制进 `build/`，
+  **`music-vocals.json` 没复制** —— 开发布局里那张表根本不存在，于是"只有官方音频"的谱面
+  （unipjsk / chartdl 下的绝大多数）`bgmPath` 全空：选曲试听静音、整局演奏也静音，
+  而 SE 照响。用户报成「Win7 上无法播放 BGM」，日志里 `[select] vocal song=... versions=0`
+  就是它，和系统版本无关。`build.sh` 现在把五张表都复制；扫完谱面还会打一行
+  `[select] N of M chart(s) have no audio next to them`，再缺就不是静默的了。
 - **界面缩放（`UserSettings::uiScale`）只作用于选曲和结算**：这两个画面都画在 1080p 虚拟画布上，
   演奏界面和 HUD **故意不吃这个值**（打歌时放大/缩小 UI 比 UI 偏小更糟）。
   - 选曲：`k = kBase * scale`，其中 `kBase` 仍是"窗口有多大"那份；手机面板是唯一由窗口尺寸算出

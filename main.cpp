@@ -1051,6 +1051,14 @@ LONG WINAPI cppsekaiCrashFilter(EXCEPTION_POINTERS* info)
 bool aeroGlassAvailable()
 {
 #ifdef _WIN32
+    // CPSEKAI_FORCE_GLASS=1: pretend the system has Aero, so the glass path
+    // (window transparency, select-screen bg_common overlay, the settings entry)
+    // can be exercised on a Windows 10/11 machine. The real glass effect is
+    // Win7-only, but everything *we* draw for it is not, and a screenshot is the
+    // only way to see it headless.
+    if (std::getenv("CPSEKAI_FORCE_GLASS") != nullptr) {
+        return true;
+    }
     struct OsVersionInfo
     {
         unsigned long size;
@@ -1073,6 +1081,33 @@ bool aeroGlassAvailable()
         return false;
     }
     return info.major == 6 && info.minor <= 1; // 6.0 = Vista, 6.1 = 7
+#else
+    return false;
+#endif
+}
+
+// Aero 玻璃还有第二个前提：**DWM 合成得是开着的**。
+//
+// 上面那个检查只回答"这个系统有没有毛玻璃这个效果"，不回答"它现在跑不跑"。
+// Win7 切到「Windows 7 基础 / 经典」主题、组策略关掉 Aero、或者某些虚拟机/远程
+// 桌面里，DWM 合成是关的 —— 这时候把边距设成 -1 的窗口交给 GDI 画：**alpha 通道
+// 被直接忽略**，GL 里清成透明的地方显示成不透明的纯黑。这就是"Aero 玻璃变成纯黑"
+// 的真身（选曲界面玻璃模式下什么都不画，所以整屏就是黑的）。
+// 结果必须是**回退到壁纸并写一行日志**，而不是留给玩家一块黑板。
+bool aeroCompositionOn()
+{
+#ifdef _WIN32
+    using DwmIsCompositionEnabledFn = long(__stdcall*)(int*);
+    HMODULE dwm = LoadLibraryA("dwmapi.dll");
+    if (dwm == nullptr) {
+        return false;
+    }
+    auto query = reinterpret_cast<DwmIsCompositionEnabledFn>(
+        reinterpret_cast<void*>(GetProcAddress(dwm, "DwmIsCompositionEnabled")));
+    int enabled = 0;
+    const long hr = query != nullptr ? query(&enabled) : -1;
+    FreeLibrary(dwm);
+    return hr == 0 && enabled != 0;
 #else
     return false;
 #endif
@@ -2117,7 +2152,16 @@ int main(int argc, char** argv)
     // background they cannot change. The profile keeps its value, so the setting
     // comes back if the same profile is used on Windows 7.
     const bool aeroGlass = aeroGlassAvailable();
-    if (!aeroGlass && userSettings.bgStyle == 2) {
+    // 玻璃画得出来 = 系统有这个效果 **且** DWM 合成开着。后者关掉时窗口的透明
+    // 像素会被 GDI 涂成黑色（见 aeroCompositionOn），所以这里必须一起判 ——
+    // 否则存档里带着 bgStyle 2 的玩家一进来就是一块黑板，还找不到原因。
+    const bool aeroComposition = aeroGlass && aeroCompositionOn();
+    if (aeroGlass) {
+        platform::logf(platform::LogSystem, "[window] dwm composition %s\n",
+            aeroComposition ? "on" : "off (Aero glass would render black - Basic/Classic theme?)");
+        std::fflush(stdout);
+    }
+    if (!aeroComposition && userSettings.bgStyle == 2) {
         platform::logf(platform::LogSelect, "[bg] Aero glass is not available on this system, using the wallpaper\n");
         std::fflush(stdout);
         userSettings.bgStyle = 1;
@@ -2155,6 +2199,25 @@ int main(int argc, char** argv)
         // An explicit --width/--height is left alone: the headless recipes
         // deliberately ask for windows wider than the screen (`--width 2600`).
         fitWindowToDesktop(windowW, windowH, 48, false);
+    }
+    // 窗口模式 + Aero 玻璃：一样的坑，只是没人管过。窗口只要**铺满整块显示器**，
+    // Windows 就把它提升成 "fullscreen optimized" 播放，绕过 DWM 合成 —— 玻璃
+    // 当场变成一块不透明的黑（上面那段注释写的正是这件事，只是原来只处理了
+    // 全屏）。这里补上"窗口化也要躲开整块屏幕"：留 16px，其余照旧。
+    // 显式给了 --width/--height 的不动（无头配方要的就是铺满窗口）。
+    if (glassBackground && windowMode != 2 && !widthGiven && !heightGiven) {
+        SDL_Rect display{};
+        if (SDL_GetDisplayBounds(0, &display) == 0 && display.w > 0 && display.h > 0
+            && windowW >= display.w && windowH >= display.h) {
+            const int shrunkW = std::max(320, display.w - 16);
+            const int shrunkH = std::max(240, display.h - 16);
+            platform::logf(platform::LogSystem,
+                "[window] %dx%d covers the whole %dx%d desktop - using %dx%d so DWM keeps compositing the glass\n",
+                windowW, windowH, display.w, display.h, shrunkW, shrunkH);
+            std::fflush(stdout);
+            windowW = shrunkW;
+            windowH = shrunkH;
+        }
     }
     Uint32 windowFlags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
     // windowed keeps the frame; borderless/fullscreen hide it anyway. The
@@ -2353,6 +2416,10 @@ int main(int argc, char** argv)
             glMinor = fakeMinor;
         }
     }
+    // Read once and kept outside the diagnostic block below: applyGlassWindowMode
+    // warns with it when the player turns glass on for a framebuffer that has no
+    // alpha channel (glass then renders as opaque black, see GPU-GLITCH.md).
+    int framebufferAlpha = 0;
     {
         const char* glVersion = reinterpret_cast<const char*>(glGetString(GL_VERSION));
         const char* glRenderer = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
@@ -2370,7 +2437,6 @@ int main(int argc, char** argv)
         // one shows the wash and the other does not.
         int requestedAlpha = 0;
         SDL_GL_GetAttribute(SDL_GL_ALPHA_SIZE, &requestedAlpha);
-        int framebufferAlpha = 0;
         int framebufferDepth = 0;
         int maxTexture = 0;
         glGetIntegerv(0x0D55, &framebufferAlpha); // GL_ALPHA_BITS
@@ -2437,6 +2503,14 @@ int main(int argc, char** argv)
             glassMode == 0 ? "extend frame only" :
             glassMode == 1 ? "DWM NCR off" : "own custom frame", noFrameMode,
             enable ? "on" : "off");
+        // 开了玻璃却画不成玻璃的两种机器，日志里直接点名（不然只能看到一块黑板）：
+        // 合成没开 = 透明像素被 GDI 涂黑；帧缓冲没 alpha 通道 = 清成 0 也被丢掉。
+        if (enable && !aeroCompositionOn()) {
+            platform::logf(platform::LogSystem, "[window] Aero glass asked for but DWM composition is off - it will render black\n");
+        }
+        if (enable && framebufferAlpha == 0) {
+            platform::logf(platform::LogSystem, "[window] Aero glass asked for but the framebuffer has no alpha channel - it will render black\n");
+        }
         std::fflush(stdout);
     };
     // DWM: the first swap above is what the compositor keeps until the game
@@ -2928,14 +3002,28 @@ int main(int argc, char** argv)
     // song select grows a version switcher for songs that have more than one
     // version's mp3 sitting next to the chart; without the table there is no
     // switcher, everything else works the same.
-    for (const std::string& candidate :
-        {baseDir + "music-vocals.json", baseDir + "..\\music-vocals.json",
-            std::string("music-vocals.json")}) {
-        std::ifstream probe(candidate, std::ios::binary);
-        if (probe.good()) {
-            probe.close();
-            game::loadMusicVocals(candidate);
-            break;
+    // ⚠ 少一张表的后果不止"没有切换栏"：表里给的是各个版本的 asset 名
+    // （se_0138_01.mp3 …），没有它时 SongSelect 只能靠文件名兜底（findOfficialAudio）。
+    // build.sh 以前就漏复制这张，于是只有官方音频的谱面**一首都没有 BGM**
+    // （选曲试听 + 演奏全静音，SE 照响）—— 2026-12-04 的「Win7 没 BGM」报告。
+    // 现在两半都修了：build.sh 复制，代码也有兜底；这里留一行日志，免得再静默。
+    {
+        bool vocalsTable = false;
+        for (const std::string& candidate :
+            {baseDir + "music-vocals.json", baseDir + "..\\music-vocals.json",
+                std::string("music-vocals.json")}) {
+            std::ifstream probe(candidate, std::ios::binary);
+            if (probe.good()) {
+                probe.close();
+                game::loadMusicVocals(candidate);
+                vocalsTable = true;
+                break;
+            }
+        }
+        if (!vocalsTable) {
+            platform::logf(platform::LogSelect,
+                "[select] no music-vocals.json - no vocal switcher, BGM falls back to the file names\n");
+            std::fflush(stdout);
         }
     }
 
@@ -5421,6 +5509,15 @@ int main(int argc, char** argv)
                             bgItems, &bgMode, w);
                         bgPicked |= ui::padComboNudge(&bgMode, bgCount);
                         if (bgPicked) {
+                            // Aero 玻璃在 DWM 合成关掉的机器上（Win7 基础/经典主题、
+                            // 组策略、部分虚拟机）只会画出一块纯黑。别让玩家点进
+                            // 去才发现，直接把选择退回「桌面壁纸」并写日志。
+                            if (bgMode == 2 && !aeroCompositionOn()) {
+                                platform::logf(platform::LogSystem,
+                                    "[bg] Aero glass refused: dwm composition is off (Basic/Classic theme)\n");
+                                std::fflush(stdout);
+                                bgMode = 1;
+                            }
                             userSettings.bgStyle = bgMode;
                             // The frameless choice lives in the profile but is only in force
                             // while the background is the Aero one (see the declaration).
@@ -12181,7 +12278,13 @@ int main(int argc, char** argv)
         // --screenshot reads the GL buffer, where alpha is invisible, so it can
         // never show it). Only the alpha channel is written; colours and every
         // deterministic screenshot stay exactly as they were.
-        if (!glassBackground) {
+        //
+        // ⚠ 判据必须是**当前的** bgStyle，不能用启动时那个 const glassBackground：
+        // 设置里一从「壁纸」切到「Aero 玻璃」，玻璃模式就什么都不画（α=0），而这里
+        // 还按旧值把整帧 α 强制成 1 —— 于是窗口变成一整块不透明的黑。
+        // 2026-12-04 用户报的「原本好好的 Aero 玻璃现在显示是纯黑的」就是这个：
+        // 切完当场生效，只要不重启就一直黑。
+        if (userSettings.bgStyle != 2) {
             glDisable(GL_SCISSOR_TEST);
             glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_TRUE);
             glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
