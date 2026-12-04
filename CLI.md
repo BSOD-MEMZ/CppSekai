@@ -374,8 +374,14 @@ cppsekai [--sus <file.sus>] [--bgm <audio>] [--charts <dir>] [--cover <image>]
 
 不想手抄 curl 就双击 `build/chartdl.exe`（界面见 [docs/preview_downloader.png](docs/preview_downloader.png)）：
 
-- 左边是官方曲目表（搜索：id / 曲名 / 读音），勾选多首 → **queue checked** 批量下
-- 右边是选中曲目的详情：5 个难度、**每个演唱版本**（点了就下那个版本的 BGM）、曲绘、sidecar 元数据
+- 左边是官方曲目表（搜索：id / 曲名 / 读音），勾选多首 → **下载勾选的歌曲** 批量下。
+  状态列写 `已下载` / `部分` / `缺 MV`：**谱面 + 曲绘 + 元数据 + 每一个演唱版本**都在才算
+  `已下载`（只下过一版的歌是 `部分`，那一行还能勾，补下缺的版本）
+- 右边「下载内容」是**一张带勾选的列表**（内容 / 文件两列，原生滚动条）：5 个难度、
+  曲绘、元数据、**每个演唱版本**，勾上就下。已经在磁盘上的项标 `✓已下载` 且勾不上。
+  批量下载时，其他歌按默认值来 —— 五档难度 + 曲绘 + 元数据 + **全部演唱版本**
+- 顶栏的 MV 下拉从「无MV」换到任何带 MV 的选项会**先弹一个确认框**（单首 10~40 MB、
+  只有 358 首有、整批要几十分钟到几小时）；选「否」直接退回无MV
 - 顶栏 **删除文件**：选中一首本地已经有文件的曲子时启用，删掉它的谱面 / 音频 / 曲绘 / 元数据
   （含残留的 `.part`），会先弹确认框。文件名用的是下载时那套 helper，所以不会误删别的曲子
 - 下载中显示总进度条 + 当前文件大小，日志在下面；已存在的文件默认跳过
@@ -388,7 +394,8 @@ cppsekai [--sus <file.sus>] [--bgm <audio>] [--charts <dir>] [--cover <image>]
 ```
 
 无头自检开关（配 `--screenshot` 用，见 `.workbuddy/tools/chartdl_*_check.py`）：
-`--select <row>`、`--scroll-detail <n>`、`--open-settings`、`--dpi <96|120|144|192>`、
+`--select <row>`、`--scroll-detail <n>`（滚「下载内容」列表，日志打
+`[detail] scroll top a -> b`）、`--open-settings`、`--dpi <96|120|144|192>`、
 `--delete-selected`（按下「删除文件」但不弹确认框，**真删**，务必把 `--out` 指到临时目录）。
 
 文件放到 `<out>/`（默认 `..\charts`），命名和游戏要求一致：谱面 `0374_master.sus`、

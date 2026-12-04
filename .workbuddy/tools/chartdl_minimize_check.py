@@ -30,7 +30,16 @@ SC_RESTORE = 0xF120
 PW_CLIENTONLY = 0x00000001
 PW_RENDERFULLCONTENT = 0x00000002
 
-sys.path.insert(0, os.path.expanduser("~/.workbuddy/binaries/python/envs/default/Lib/site-packages"))
+# Pillow: whatever this interpreter already has, and only as a *fallback* the
+# project's old venv. Prepending that venv unconditionally is what made every run
+# die with `ImportError: cannot import name '_imaging'` once it was built for a
+# different Python ABI.
+try:
+    from PIL import Image  # noqa: F401
+except Exception:  # pragma: no cover - environment dependent
+    _VENV = os.path.expanduser("~/.workbuddy/binaries/python/envs/default/Lib/site-packages")
+    if os.path.isdir(_VENV):
+        sys.path.append(_VENV)
 
 
 def find_window(pid: int, timeout: float = 15.0) -> int:

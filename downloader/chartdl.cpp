@@ -384,18 +384,6 @@ struct Song
 
 const char* kDiffNames[5] = {"easy", "normal", "hard", "expert", "master"};
 
-// The version the game itself would pick for a song (music-vocals' セカイver),
-// used when a bulk download should not drag every alternate vocal along.
-std::size_t defaultVocalIndex(const Song& song)
-{
-    for (std::size_t i = 0; i < song.vocals.size(); ++i) {
-        if (song.vocals[i].type == "sekai") {
-            return i;
-        }
-    }
-    return 0;
-}
-
 std::vector<Song> gSongs;
 // Community song aliases (music-aliases.json), small-cased alias -> song ids.
 // The same table the game's song select reads; the list here searches by title
@@ -498,10 +486,6 @@ struct DlSettings
     int closeAction = 0; // 0 = 退出程序, 1 = 隐藏到托盘
     bool notifyOnDone = true; // 下载完成弹气球
     bool minimizeToTray = false; // 最小化时也收进托盘
-    // 批量下载时是否把每首歌的**所有**演唱版本都拉下来。关着（默认）时，
-    // 「下载内容」面板没点开过的歌只下默认版本（セカイver，没有就第一个），
-    // 一首歌从 5~7 个 5 MB 的 mp3 降到 1 个 —— 这是"下载很慢"最实际的一刀。
-    bool allVocals = false;
     int threads = 8; // 并发连接数
     std::string outDir;  // remembered output folder (empty = default)
 };
@@ -525,7 +509,6 @@ void loadDlSettings(DlSettings& settings)
         settings.closeAction = doc.value("closeAction", settings.closeAction);
         settings.notifyOnDone = doc.value("notifyOnDone", settings.notifyOnDone);
         settings.minimizeToTray = doc.value("minimizeToTray", settings.minimizeToTray);
-        settings.allVocals = doc.value("allVocals", settings.allVocals);
         settings.threads = doc.value("threads", settings.threads);
         settings.outDir = doc.value("outDir", settings.outDir);
     } catch (...) {
@@ -541,7 +524,6 @@ void saveDlSettings(const DlSettings& settings)
     doc["closeAction"] = settings.closeAction;
     doc["notifyOnDone"] = settings.notifyOnDone;
     doc["minimizeToTray"] = settings.minimizeToTray;
-    doc["allVocals"] = settings.allVocals;
     doc["threads"] = settings.threads;
     doc["outDir"] = settings.outDir;
     std::ofstream file(settingsPath(), std::ios::binary);
@@ -928,10 +910,12 @@ struct SongFiles
 
     int haveCharts = 0;
     int wantCharts = 0; // difficulties the song actually has (level > 0)
-    // Every difficulty the song has, plus the jacket and the metadata sidecar.
-    // Vocal versions are deliberately *not* part of this: unipjsk is missing
-    // some of them for good, and a song that can never be called "done" would
-    // leave its row tickable forever.
+    // 谱面齐了 + 曲绘 + sidecar + **每一个演唱版本**都在。
+    //
+    // 演唱版本以前被排除在外（理由是"unipjsk 本来就缺一些版本，永远算不完"），
+    // 结果是只下过一个版本也报「已下载」，整行灰掉、勾不上，剩下的版本再也补不了
+    // —— 2026-12-04 用户报的正是这个。现在按"文件真的齐了"算：缺一个版本就是
+    // 「部分」，右边面板里那一版还带着勾，能直接补。
     bool complete = false;
     bool any = false;
 };
@@ -991,7 +975,11 @@ std::vector<SongFiles> scanDownloaded(const std::vector<Song>& songs, const fs::
             files.vocal[v] = has(asset + ".mp3");
         }
         const int wantCharts = files.wantCharts > 0 ? files.wantCharts : 5;
-        files.complete = files.haveCharts >= wantCharts && files.jacket && files.sidecar;
+        // 任何一个演唱版本的 mp3 缺了都不算完整 —— 见 SongFiles::complete 的注释。
+        const bool vocalsComplete = std::all_of(files.vocal.begin(), files.vocal.end(),
+            [](bool v) { return v; });
+        files.complete =
+            files.haveCharts >= wantCharts && files.jacket && files.sidecar && vocalsComplete;
         files.any = files.haveCharts > 0 || files.jacket || files.sidecar
             || files.mvOriginal || files.mvSekai
             || std::any_of(files.vocal.begin(), files.vocal.end(), [](bool v) { return v; });
@@ -1411,21 +1399,16 @@ namespace
     constexpr int kIdLog = 1010;
     constexpr int kIdDetailGroup = 1011;
     constexpr int kIdDetailTitle = 1012;
-    constexpr int kIdJacket = 1013;
-    constexpr int kIdSidecar = 1014;
     constexpr int kIdSettings = 1015;
     constexpr int kIdMv = 1021;
     constexpr int kIdTrayIcon = 1016;
     constexpr int kIdAliasGroup = 1017;
     constexpr int kIdAliasList = 1018;
-    // The scroll container inside the 下载内容 group box (see
-    // layoutDetailRows). 1019 leaves a gap for future controls.
-    constexpr int kIdDetailBody = 1019;
+    // 下载内容 面板（整个面板就是一张带勾选的列表，见 layoutChildren）。
+    constexpr int kIdDetailList = 1019;
     // Deletes the selected song's local files. Lives in the top button row with
     // the other song-selection actions (下载勾选的歌曲 / 全选 / 取消).
     constexpr int kIdDelete = 1020;
-    constexpr int kIdDiffBase = 1100;  // 1100..1104 = EASY..MASTER
-    constexpr int kIdVocalBase = 1120; // 1120.. = one per vocal version
 
     // Settings window controls.
     constexpr int kIdSetCloseExit = 1200;
@@ -1434,7 +1417,6 @@ namespace
     constexpr int kIdSetMinTray = 1203;
     constexpr int kIdSetOk = 1204;
     constexpr int kIdSetCancel = 1205;
-    constexpr int kIdSetAllVocals = 1206;
     constexpr int kIdSetThreads = 1207;
 
     // Tray callback + the balloon the worker thread asks for. The tray icon
@@ -1464,14 +1446,10 @@ namespace
     // change; the virtual list re-reads it through LVN_GETDISPINFO.
     std::vector<std::string> gAliasRows;
     HWND gAliasList = nullptr;
-    HWND gJacketCheck = nullptr;
     HWND gMvCombo = nullptr;
     // 0 = 不含 MV，1 = 原曲，2 = セカイ，3 = 两个（正好是 Request::mv 的位掩码）
     int gMvChoice = 0;
-    HWND gSidecarCheck = nullptr;
     HWND gSettingsButton = nullptr;
-    HWND gDiffChecks[5] = {};
-    std::vector<HWND> gVocalChecks;
     HFONT gFont = nullptr;
 
     // What of each song is already in the output folder (parallel to gSongs).
@@ -1492,31 +1470,42 @@ namespace
     int gDragOrigin = 0;
     int gDragStart = 0;
 
-    // Tallest 下载内容 content the window can give the panel, and what the
-    // current song actually needs. Both in real pixels; -1 = not measured yet.
+    // 下载内容 面板：**一张带勾选的列表**，和左边曲目表同一个套路
+    // （LVS_REPORT + LVS_EX_CHECKBOXES）。
     //
-    // The panel is a group box that stacks a variable number of checkboxes (5
-    // difficulties + however many vocal versions the song has + 2 extras), and
-    // a song with six vocal versions needs ~375px. Those rows used to be
-    // children of the main window and simply ran off the bottom of the panel
-    // and painted on top of the alias panel underneath it.
+    // 以前这里是"一堆真按钮叠在 group box 里 + 自己写的滚动容器"：滚轮要转两级
+    // 消息才到得了自己的滚动代码，面板矮一点下面几行就被 group box 的边框切掉
+    // （用户报的"好多选项被遮住"），高度还得靠 gDetailWantedHeight 反推着把面板
+    // 撑大。改成 ListView 以后：行数再多也有原生滚动条和滚轮，面板高度只由分割
+    // 条决定，代码也少了两百多行。
     //
-    // gDetailMaxHeight is the cap layoutChildren() computes from the current
-    // split; gDetailWantedHeight is what the rows measured. When the latter is
-    // larger the panel has grown as far as it may and the body scrolls instead.
-    int gDetailMaxHeight = -1;
-    int gDetailWantedHeight = -1;
-    int gDetailScroll = 0;
-    // The "（没有演唱版本数据）" placeholder, destroyed with the rest on the next
-    // selection - it is rebuilt by layoutDetailRows, not cached up front.
-    HWND gDetailEmptyNote = nullptr;
-    // The 下载内容 group box, kept so its wheel messages can be forwarded to the
-    // main window (see detailGroupProc). gDetailBody is the scroll container
-    // inside it that actually clips the scrolling rows.
+    // 每一行对应"一个可以下的文件"，`gDetailRows` 与 ListView 的行一一对应：
+    //   Diff   难度 0..4      Jacket 曲绘      Sidecar 元数据
+    //   Vocal  演唱版本下标    Note 说明行（不可勾）
+    struct DetailRow
+    {
+        enum Kind
+        {
+            Diff,
+            Jacket,
+            Sidecar,
+            Vocal,
+            Note
+        };
+        Kind kind = Diff;
+        int index = 0;
+        bool onDisk = false; // 已经在输出目录里
+        bool available = true; // 这首歌真的有这一档（定数表说没有就 false）
+        std::string label; // [detail] 日志里打的那份（headless 断言用）
+        std::wstring text; // 第一列（内容）
+        std::wstring file; // 第二列（写进输出目录的文件名）
+    };
+    HWND gDetailList = nullptr;
+    std::vector<DetailRow> gDetailRows;
+    // ListView 自己的"程序在改勾选"标志：ItemChanged 里要顶回不让勾的行。
+    bool gSyncingDetail = false;
+    // The 下载内容 group box (kept for the title row and the layout).
     HWND gDetailGroup = nullptr;
-    HWND gDetailBody = nullptr;
-    WNDPROC gDetailGroupOldProc = nullptr;
-    WNDPROC gDetailBodyOldProc = nullptr;
 
     DlSettings gDlSettings;
     HWND gSettingsWindow = nullptr;
@@ -1609,12 +1598,14 @@ namespace
     constexpr int kColKana = 2;
     constexpr int kColDiffFirst = 3; // EASY .. MASTER, in kDiffNames order
     constexpr int kColVersions = kColDiffFirst + 5;
-    constexpr int kColState = kColVersions + 1; // 已下载 / 部分 / 空
+    constexpr int kColState = kColVersions + 1; // 已下载 / 缺 MV / 部分 / 空
     constexpr int kColumnCount = kColState + 1;
 
     const wchar_t* const kColumnTitles[kColumnCount] = {
         L"ID", L"曲名", L"读音", L"EASY", L"NORMAL", L"HARD", L"EXPERT", L"MASTER", L"演唱版本",
-        L"已下载"};
+        // 这一列写的是**状态**，不是"有没有下载"：它还会显示「部分」「缺 MV」。
+        // 标题原来叫「已下载」，配着一行「部分」看着自相矛盾（用户报过）。
+        L"状态"};
     // Widths in 96-DPI units; dp() scales them on the way into the header. They
     // add up to a bit under the default table width on purpose - the five
     // difficulty columns plus 已下载 otherwise push the last one out of sight.
@@ -1886,12 +1877,7 @@ namespace
     }
 
     void updateDetailPanel(int songIndex);
-    void layoutDetailRows(int songIndex, int scrollPx);
-    bool detailScrollable();
-    int detailBodySpace();
-    int detailFooterHeight();
-    int detailMaxScroll();
-    bool scrollDetail(int delta);
+    void layoutDetailRows(int songIndex);
     void updateDeleteButton();
     void deleteSelectedSongFiles();
 
@@ -2164,6 +2150,8 @@ namespace
         return inside(detailAlias) ? 3 : 0;
     }
 
+    void fitDetailColumns();
+
     void layoutChildren(HWND hwnd, int width, int height)
     {
         // Minimizing sends WM_SIZE(SIZE_MINIMIZED) with a collapsed client, and
@@ -2207,45 +2195,34 @@ namespace
         // same draggable bar the other two seams use. -1 on the first layout
         // means "give the detail panel 55%"; after that the user's drag wins.
         //
-        // 别名 is the flexible side: it is a flat list of aliases that scrolls
-        // on its own, so shrinking it costs nothing. 下载内容 is not - its rows
-        // are real controls stacked top-down, and a song with six vocal
-        // versions needs ~375px while the tallest (13 versions) needs ~545px.
-        // The panel therefore grows to fit its content down to aliasFloor,
-        // which is the *single* floor the cap and the clamp below both use.
-        // (Two different floors meant the tighter clamp won and cut the cap
-        // short, so the panel could never reach it.)
-        //
-        // The floor is deliberately small: the download content is the point of
-        // this window, so the alias list yields to it. 72px still fits the
-        // group box's title, its list border and two rows, and the list scrolls
-        // for the rest - which is enough for it to stay usable while the panel
-        // above fits a six-version song (the common worst case) without
-        // scrolling. A taller floor would push that case into the scroll path.
+        // Both sides are lists that scroll on their own now (2026-12-04: 下载内容
+        // became a checkbox ListView, see gDetailList), so the split decides how
+        // much each one shows and *nothing* has to grow to fit its content - the
+        // panel used to be stretched by the measured row stack, which is exactly
+        // how the two halves ended up fighting over the height.
         const int aliasFloor = dp(72);
         const int detailMin = dp(120);
         const int detailCap = std::max(detailMin, topHeight - band - aliasFloor);
-        // What the current song needs, measured by updateDetailPanel(); -1
-        // before the first selection, which is the same as "no opinion".
-        const int detailNeed = gDetailWantedHeight;
         if (gDetailHeight < 0) {
             gDetailHeight = std::max(detailMin, topHeight * 55 / 100);
         }
-        if (detailNeed > 0) {
-            // Never grow past what leaves 别名 its floor.
-            gDetailHeight = std::max(gDetailHeight, std::min(detailNeed, detailCap));
-        }
         gDetailHeight = std::clamp(gDetailHeight, detailMin, detailCap);
-        // Publish the cap so updateDetailPanel() knows whether the rows fit or
-        // have to scroll, and can skip re-laying out entirely when they do.
-        // gDetailHeight is the *group box* height; its usable client area is a
-        // border thinner, and the rows are measured in that space.
-        gDetailMaxHeight = detailCap;
         const int aliasY = topY + gDetailHeight + band;
         const int aliasH = std::max(dp(40), topHeight - gDetailHeight - band);
 
         SetWindowPos(GetDlgItem(hwnd, kIdDetailGroup), nullptr, panelX, topY, panelW,
             gDetailHeight, SWP_NOZORDER);
+        // 下载内容 list: a child of the group box, so its position is in the
+        // box's *client* coordinates (the box is already at panelX/topY), and it
+        // covers the box minus the frame + the caption row on top.
+        SetWindowPos(gDetailList, nullptr, dp(10), dp(22),
+            std::max(dp(40), panelW - dp(20)), std::max(dp(24), gDetailHeight - dp(32)),
+            SWP_NOZORDER);
+        // Column widths are fitted by fitDetailColumns(), after the rows are in:
+        // they have to match the list's *client* width, which changes when a
+        // vertical scrollbar appears. Hard-coding them here left a horizontal
+        // scrollbar as soon as the list had more rows than it could show.
+        fitDetailColumns();
         SetWindowPos(GetDlgItem(hwnd, kIdAliasGroup), nullptr, panelX, aliasY, panelW, aliasH,
             SWP_NOZORDER);
         SetWindowPos(gAliasList, nullptr, panelX + dp(10), aliasY + dp(22),
@@ -2283,18 +2260,12 @@ namespace
         SetWindowPos(gLogList, nullptr, margin, progressY + dp(46), width - margin * 2,
             std::max(dp(24), height - progressY - dp(56)), SWP_NOZORDER);
 
-        // The rows live inside the group box, so they are positioned in its
-        // client space - by layoutDetailRows, not here. Re-running it is what
-        // makes a splitter drag re-fit them (and re-clamp the scroll offset,
-        // since a taller panel may no longer need to scroll at all).
-        //
-        // Unconditionally, including before anything is selected: the empty
-        // state ("（在左边选一首歌）" plus the two pinned rows) is laid out here
-        // too, and that is the *only* pass it ever gets - nothing calls
-        // updateDetailPanel() at startup, so a guard on "a song is selected"
-        // left the panel blank instead of showing the prompt.
-        gDetailScroll = std::min(gDetailScroll, detailMaxScroll());
-        layoutDetailRows(gDetailSong, gDetailScroll);
+        // The list was already resized above; the rows inside it (and their
+        // checks) belong to updateDetailPanel(), which runs on every selection
+        // change. Nothing has to be re-measured here any more - a ListView keeps
+        // its own scrollbar, so a splitter drag cannot clip a row. Only the
+        // caption above the list still has to follow the box's width.
+        layoutDetailRows(gDetailSong);
     }
 
     // -----------------------------------------------------------------------
@@ -2370,7 +2341,6 @@ namespace
     HWND gSetCloseTray = nullptr;
     HWND gSetNotify = nullptr;
     HWND gSetMinTray = nullptr;
-    HWND gSetAllVocals = nullptr;
     HWND gSetThreads = nullptr;
     HFONT gSetFont = nullptr;
 
@@ -2393,7 +2363,10 @@ namespace
                 const int group1Y = dp(16);
                 const int group1H = dp(92);
                 const int group2Y = group1Y + group1H + dp(12);
-                const int group2H = dp(126);
+                // 只剩三行（气泡 / 托盘 / 并发数）：「批量下载全部演唱版本」那个开关
+                // 2026-12-04 删掉了 —— 批量下载现在**总是**把每一版都拉下来，
+                // 少一版就报「部分」，没有"要不要全版本"这个问题可问了。
+                const int group2H = dp(102);
                 // The credits band. Everything this program downloads comes off
                 // third-party mirrors, so say who they are instead of leaving
                 // the source buried in CHARTS.md only.
@@ -2410,13 +2383,10 @@ namespace
                     left + dp(14), group2Y + dp(22), width - dp(28), dp(22));
                 gSetMinTray = create(L"BUTTON", L"最小化时收进托盘", BS_AUTOCHECKBOX, kIdSetMinTray,
                     left + dp(14), group2Y + dp(46), width - dp(28), dp(22));
-                gSetAllVocals = create(L"BUTTON", L"批量下载全部演唱版本（速度较慢）",
-                    BS_AUTOCHECKBOX, kIdSetAllVocals, left + dp(14), group2Y + dp(70),
-                    width - dp(28), dp(22));
                 create(L"STATIC", L"并发连接数", SS_LEFT, -1, left + dp(14),
-                    group2Y + dp(98), dp(90), dp(20));
+                    group2Y + dp(74), dp(90), dp(20));
                 gSetThreads = create(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL, kIdSetThreads,
-                    left + dp(108), group2Y + dp(94), dp(90), dp(200));
+                    left + dp(108), group2Y + dp(70), dp(90), dp(200));
                 ComboBox_AddString(gSetThreads, L"4");
                 ComboBox_AddString(gSetThreads, L"8");
                 ComboBox_AddString(gSetThreads, L"12");
@@ -2431,9 +2401,9 @@ namespace
                         group3Y + dp(24) + row * creditRowH, width - dp(28), dp(20));
                 };
                 create(L"BUTTON", L"数据来源与致谢", BS_GROUPBOX, -1, left, group3Y, width, group3H);
-                credit(0, L"谱面 / BGM / 曲绘：unipjsk（assets.unipjsk.com）");
-                credit(1, L"国服独占曲目：sekai.best（storage.sekai.best）");
-                credit(2, L"2D MV（.mp4 / .usm）：exmeaning（storage.exmeaning.com）");
+                credit(0, L"谱面：sekai.best（storage.sekai.best，日服 / 国服两套镜像）");
+                credit(1, L"BGM / 曲绘：unipjsk（assets.unipjsk.com）");
+                credit(2, L"2D MV：exmeaning（storage.exmeaning.com）");
                 credit(3, L"感谢以上镜像站，以及 sekai-world 的 master 镜像。");
 
                 create(L"BUTTON", L"确定", BS_DEFPUSHBUTTON, kIdSetOk, dp(20), buttonY, dp(120), dp(30));
@@ -2454,7 +2424,6 @@ namespace
                     gDlSettings.closeAction == 1 ? BST_CHECKED : BST_UNCHECKED, 0);
                 SendMessageW(gSetNotify, BM_SETCHECK, gDlSettings.notifyOnDone ? BST_CHECKED : BST_UNCHECKED, 0);
                 SendMessageW(gSetMinTray, BM_SETCHECK, gDlSettings.minimizeToTray ? BST_CHECKED : BST_UNCHECKED, 0);
-                SendMessageW(gSetAllVocals, BM_SETCHECK, gDlSettings.allVocals ? BST_CHECKED : BST_UNCHECKED, 0);
                 {
                     static const int kThreadOptions[4] = {4, 8, 12, 16};
                     int pick = 1;
@@ -2476,8 +2445,6 @@ namespace
                         SendMessageW(gSetNotify, BM_GETCHECK, 0, 0) == BST_CHECKED;
                     gDlSettings.minimizeToTray =
                         SendMessageW(gSetMinTray, BM_GETCHECK, 0, 0) == BST_CHECKED;
-                    gDlSettings.allVocals =
-                        SendMessageW(gSetAllVocals, BM_GETCHECK, 0, 0) == BST_CHECKED;
                     {
                         static const int kThreadOptions[4] = {4, 8, 12, 16};
                         const int pick = std::clamp(ComboBox_GetCurSel(gSetThreads), 0, 3);
@@ -2489,7 +2456,6 @@ namespace
                     logLine("[cfg] close=" + std::string(gDlSettings.closeAction == 1 ? "tray" : "exit")
                         + " notify=" + (gDlSettings.notifyOnDone ? "on" : "off")
                         + " minTray=" + (gDlSettings.minimizeToTray ? "on" : "off")
-                        + " allVocals=" + (gDlSettings.allVocals ? "on" : "off")
                         + " threads=" + std::to_string(gDlSettings.threads));
                     DestroyWindow(hwnd);
                     return 0;
@@ -2553,35 +2519,6 @@ namespace
     }
 
     void updateDetailPanel(int songIndex);
-    void layoutDetailRows(int songIndex, int scrollPx);
-    bool detailScrollable();
-    int detailBodySpace();
-    int detailFooterHeight();
-    int detailMaxScroll();
-    bool scrollDetail(int delta);
-
-    // A group box is a plain static control: it does not handle WM_MOUSEWHEEL,
-    // and the rows inside the panel are its children (of this box, or of the
-    // body container inside it), so a wheel over the 下载内容 panel lands here
-    // rather than on the main window. Forwarding it into the scroll helper is
-    // what makes the panel scrollable with the wheel. Installed on both the box
-    // and the body because the pointer is usually over a row, whose parent is
-    // the body.
-    LRESULT CALLBACK detailGroupProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
-    {
-        if (message == WM_MOUSEWHEEL && detailScrollable()) {
-            const int delta = GET_WHEEL_DELTA_WPARAM(wParam);
-            if (scrollDetail(delta > 0 ? -dp(48) : dp(48))) {
-                // Windows the rows were laid out in - the box owns the pinned
-                // footer, the body the scrolling rows.
-                InvalidateRect(gDetailGroup, nullptr, FALSE);
-                InvalidateRect(gDetailBody, nullptr, FALSE);
-            }
-            return 0;
-        }
-        WNDPROC old = hwnd == gDetailBody ? gDetailBodyOldProc : gDetailGroupOldProc;
-        return CallWindowProcW(old, hwnd, message, wParam, lParam);
-    }
 
     LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
     {
@@ -2646,26 +2583,9 @@ namespace
                 // gDetailBody - a plain child window that clips them on every
                 // side. A group box alone does not (see layoutDetailRows).
                 gDetailGroup = create(L"BUTTON", L"下载内容", BS_GROUPBOX, kIdDetailGroup);
-                // Wheel over the panel's rows must reach the scroll helper, and
-                // a static does not forward it (see detailGroupProc).
-                gDetailGroupOldProc = reinterpret_cast<WNDPROC>(
-                    SetWindowLongPtrW(gDetailGroup, GWLP_WNDPROC,
-                        reinterpret_cast<LONG_PTR>(detailGroupProc)));
-                // 曲绘 / 元数据 are pinned to the panel's bottom edge, so they
-                // are children of the group box rather than of the scroll
-                // container - a fixed row cannot be scrolled out of view. The
-                // song title is pinned the same way and for the same reason:
-                // rows scroll *underneath* it, and only the container's top edge
-                // clips them, so the title has to live outside that container.
-                //
-                // Everything below is created *hidden*, and shows up in the
-                // first layoutDetailRows() pass. A control created visible sits
-                // at its 0,0 / 10x10 creation rect until something moves it -
-                // here that is the group box's top-left corner, and those pixels
-                // stay painted in the window surface (nothing invalidates that
-                // region with an erase), leaving a ghost checkbox under the
-                // "下载内容" caption. Only controls that are positioned as they
-                // are created (the container itself) may start visible.
+                // 面板内容 = 一张带勾选的列表（原生的滚动条 + 滚轮，行再多也不会
+                // 被 group box 的边框切掉）。标题那一行还是 group box 上的静态文本，
+                // 列表从它下面开始。
                 const auto createInBox = [&](const wchar_t* cls, const wchar_t* text, DWORD style,
                                              int id) {
                     HWND control = CreateWindowExW(0, cls, text,
@@ -2675,34 +2595,28 @@ namespace
                     return control;
                 };
                 gDetailTitle = createInBox(L"STATIC", L"（在左边选一首歌）", SS_LEFT, kIdDetailTitle);
-                gDetailBody = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE,
+                gDetailList = CreateWindowExW(WS_EX_CLIENTEDGE, WC_LISTVIEWW, L"",
+                    WS_CHILD | WS_VISIBLE | LVS_REPORT | LVS_SINGLESEL | LVS_NOCOLUMNHEADER
+                        | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER,
                     0, 0, 10, 10, gDetailGroup,
-                    reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdDetailBody)), nullptr, nullptr);
-                SendMessageW(gDetailBody, WM_SETFONT, reinterpret_cast<WPARAM>(gFont), TRUE);
-                gDetailBodyOldProc = reinterpret_cast<WNDPROC>(
-                    SetWindowLongPtrW(gDetailBody, GWLP_WNDPROC,
-                        reinterpret_cast<LONG_PTR>(detailGroupProc)));
-                const HWND detailBody = gDetailBody;
-                const auto createInGroup = [&](const wchar_t* cls, const wchar_t* text, DWORD style,
-                                               int id) {
-                    HWND control = CreateWindowExW(0, cls, text,
-                        WS_CHILD | WS_CLIPSIBLINGS | style, 0, 0, 10, 10, detailBody,
-                        reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), nullptr, nullptr);
-                    SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(gFont), TRUE);
-                    return control;
-                };
-                for (int d = 0; d < 5; ++d) {
-                    gDiffChecks[d] = createInGroup(L"BUTTON", widen(kDiffNames[d]).c_str(),
-                        BS_AUTOCHECKBOX, kIdDiffBase + d);
-                    SendMessageW(gDiffChecks[d], BM_SETCHECK, BST_CHECKED, 0);
+                    reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdDetailList)), nullptr, nullptr);
+                SendMessageW(gDetailList, WM_SETFONT, reinterpret_cast<WPARAM>(gFont), TRUE);
+                ListView_SetExtendedListViewStyle(gDetailList,
+                    LVS_EX_FULLROWSELECT | LVS_EX_CHECKBOXES | LVS_EX_DOUBLEBUFFER);
+                {
+                    // 两列，和左边曲目表一个风格：内容 / 目标文件名。文件名写出来是
+                    // 故意的 —— "这一项下下来叫什么"以前只能靠猜。
+                    LVCOLUMNW column{};
+                    column.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_SUBITEM;
+                    column.pszText = const_cast<wchar_t*>(L"内容");
+                    column.cx = dp(200);
+                    column.iSubItem = 0;
+                    ListView_InsertColumn(gDetailList, 0, &column);
+                    column.pszText = const_cast<wchar_t*>(L"文件");
+                    column.cx = dp(120);
+                    column.iSubItem = 1;
+                    ListView_InsertColumn(gDetailList, 1, &column);
                 }
-                // 曲绘 / 元数据: pinned rows, so group-box children (see above).
-                gJacketCheck = createInBox(L"BUTTON", L"曲绘", BS_AUTOCHECKBOX, kIdJacket);
-                gSidecarCheck = createInBox(L"BUTTON", L"元数据 (sidecar json)", BS_AUTOCHECKBOX,
-                    kIdSidecar);
-                SendMessageW(gJacketCheck, BM_SETCHECK, BST_CHECKED, 0);
-                SendMessageW(gSidecarCheck, BM_SETCHECK, BST_CHECKED, 0);
-
                 // Alias panel: mirrors whatever song is selected in the main
                 // list on the left - one row per alias, empty when nothing is
                 // picked there. Read-only; the group box is created first so it
@@ -2870,6 +2784,7 @@ namespace
                             SetWindowTextW(gOutDirEdit, path);
                             refreshDownloadedState();
                             rebuildList(windowText(gSearch));
+                            updateDetailPanel(gDetailSong);
                             gDlSettings.outDir = pathText(fs::path(gOutDir));
                             saveDlSettings(gDlSettings);
                         }
@@ -2943,33 +2858,49 @@ namespace
                         return 0;
                     }
                     gOutDir = windowTextW(gOutDirEdit);
+                    // 两套请求：
+                    //   request       —— 批量下载的默认值：五档难度 + 曲绘 + 元数据
+                    //                    + **全部演唱版本**（每首歌自己填）。
+                    //   detailRequest —— 只有「下载内容」面板里那首歌用它，按面板上
+                    //                    的勾选来。
                     Request request;
-                    for (int d = 0; d < 5; ++d) {
-                        request.diffs[d] =
-                            SendMessageW(gDiffChecks[d], BM_GETCHECK, 0, 0) == BST_CHECKED;
-                    }
-                    request.jacket = SendMessageW(gJacketCheck, BM_GETCHECK, 0, 0) == BST_CHECKED;
-                    request.mv = ComboBox_GetCurSel(gMvCombo);
+                    request.diffs[0] = request.diffs[1] = request.diffs[2] = request.diffs[3]
+                        = request.diffs[4] = true;
+                    request.jacket = true;
+                    request.sidecar = true;
+                    request.mv = std::clamp(ComboBox_GetCurSel(gMvCombo), 0, 3);
                     gMvChoice = request.mv;
-                    request.sidecar = SendMessageW(gSidecarCheck, BM_GETCHECK, 0, 0) == BST_CHECKED;
-                    for (std::size_t v = 0; v < gVocalChecks.size(); ++v) {
-                        if (SendMessageW(gVocalChecks[v], BM_GETCHECK, 0, 0) == BST_CHECKED) {
-                            request.vocalIndexes.push_back(v);
+
+                    Request detailRequest;
+                    detailRequest.mv = request.mv;
+                    for (int i = 0; i < static_cast<int>(gDetailRows.size()); ++i) {
+                        if (ListView_GetCheckState(gDetailList, i) == 0) {
+                            continue;
+                        }
+                        const DetailRow& row = gDetailRows[static_cast<std::size_t>(i)];
+                        switch (row.kind) {
+                            case DetailRow::Diff:
+                                detailRequest.diffs[std::clamp(row.index, 0, 4)] = true;
+                                break;
+                            case DetailRow::Jacket:
+                                detailRequest.jacket = true;
+                                break;
+                            case DetailRow::Sidecar:
+                                detailRequest.sidecar = true;
+                                break;
+                            case DetailRow::Vocal:
+                                detailRequest.vocalIndexes.push_back(static_cast<std::size_t>(row.index));
+                                break;
+                            case DetailRow::Note:
+                                break;
                         }
                     }
-
-                    // Only the detail panel's vocals apply to the detail song;
-                    // for every other ticked row every version is taken.
-                    bool anyDiff = false;
-                    for (int d = 0; d < 5; ++d) {
-                        anyDiff = anyDiff || request.diffs[d];
-                    }
-                    if (!anyDiff && request.vocalIndexes.empty() && !request.jacket && !request.sidecar
-                        && !request.mv) {
-                        MessageBoxW(hwnd, L"请选择要下载的文件。",
-                            L"CppSekai 谱面下载器", MB_OK | MB_ICONINFORMATION);
-                        return 0;
-                    }
+                    const auto selectsSomething = [](const Request& r) {
+                        if (r.jacket || r.sidecar || r.mv != 0 || !r.vocalIndexes.empty()) {
+                            return true;
+                        }
+                        return r.diffs[0] || r.diffs[1] || r.diffs[2] || r.diffs[3] || r.diffs[4];
+                    };
 
                     // Every run starts from a clean queue. The progress bar, the
                     // "xx/xx 个文件" counter and the ETA are all derived from
@@ -2988,6 +2919,7 @@ namespace
                     const int rows = ListView_GetItemCount(gList);
                     int queued = 0;
                     int skippedDone = 0;
+                    int skippedEmpty = 0;
                     for (int row = 0; row < rows; ++row) {
                         if (ListView_GetCheckState(gList, row) == 0) {
                             continue;
@@ -2998,29 +2930,35 @@ namespace
                             continue;
                         }
                         const Song& song = gSongs[static_cast<std::size_t>(songIndex)];
-                        Request songRequest = request;
-                        if (songIndex != gDetailSong || song.vocals.empty()) {
+                        // 面板里那首歌按面板的勾选；其余歌曲按默认值 —— 五档难度、
+                        // 曲绘、元数据，以及**每一个演唱版本**（2026-12-04 起：以前
+                        // 只下默认版本，结果只下了一版就报"已下载完整"，用户没法补齐）。
+                        Request songRequest = (songIndex == gDetailSong && !gDetailRows.empty())
+                            ? detailRequest
+                            : request;
+                        if (songIndex != gDetailSong || gDetailRows.empty()) {
                             songRequest.vocalIndexes.clear();
-                            if (gDlSettings.allVocals) {
-                                for (std::size_t v = 0; v < song.vocals.size(); ++v) {
-                                    songRequest.vocalIndexes.push_back(v);
-                                }
-                            } else if (!song.vocals.empty()) {
-                                // Only the default version: a six-version song is
-                                // 30+ MB of mp3 the player did not ask for. The
-                                // detail panel still offers per-version ticks for
-                                // the one song being looked at.
-                                songRequest.vocalIndexes.push_back(defaultVocalIndex(song));
+                            for (std::size_t v = 0; v < song.vocals.size(); ++v) {
+                                songRequest.vocalIndexes.push_back(v);
                             }
+                        }
+                        if (!selectsSomething(songRequest)) {
+                            ++skippedEmpty;
+                            continue; // 面板里这首歌一个勾都没有
                         }
                         queueSong(song, songRequest, fs::path(gOutDir), false);
                         ++queued;
                     }
                     if (queued == 0) {
-                        MessageBoxW(hwnd, skippedDone > 0
-                                ? L"所有歌曲已下载完成。"
-                                : L"没有勾选任何歌曲。",
-                            L"CppSekai 谱面下载器", MB_OK | MB_ICONINFORMATION);
+                        const wchar_t* message = L"没有勾选任何歌曲。";
+                        if (skippedEmpty > 0) {
+                            message = L"勾选的歌曲里没有要下载的内容 ——\n"
+                                      L"右侧「下载内容」一个勾都没有，MV 也是「无MV」。";
+                        } else if (skippedDone > 0) {
+                            message = L"所有歌曲已下载完成。";
+                        }
+                        MessageBoxW(hwnd, message, L"CppSekai 谱面下载器",
+                            MB_OK | MB_ICONINFORMATION);
                         return 0;
                     }
                     gCancel.store(false);
@@ -3033,6 +2971,9 @@ namespace
                     if (skippedDone > 0) {
                         appendLog("[skip] " + std::to_string(skippedDone) + " 首已下载完整，已跳过");
                     }
+                    if (skippedEmpty > 0) {
+                        appendLog("[skip] " + std::to_string(skippedEmpty) + " 首没有勾任何内容，已跳过");
+                    }
                     return 0;
                 }
                 if (id == kIdSearch && HIWORD(wParam) == EN_CHANGE) {
@@ -3040,6 +2981,27 @@ namespace
                     return 0;
                 }
                 if (id == kIdMv && HIWORD(wParam) == CBN_SELCHANGE) {
+                    // 从「无MV」切到任何带 MV 的选项：**先提醒一句**。
+                    // 2D MV 单首 10~40 MB（358 首才有，加起来几十 GB），而且它是
+                    // 逐首一条长连接、比谱面和 mp3 慢得多 —— 点了下拉就以为"顺手加
+                    // 个 MV"的人会等很久。给两个选择：继续，或者退回无MV。
+                    const int picked = std::clamp(ComboBox_GetCurSel(gMvCombo), 0, 3);
+                    if (gMvChoice == 0 && picked != 0) {
+                        const std::wstring question =
+                            L"要下载 MV 吗？\n\n"
+                            L"MV 单独一首就有 10~40 MB（是谱面 + BGM 的 2~4 倍），"
+                            L"整个曲库只有 358 首带 MV，而且下载速度明显更慢 —— "
+                            L"整批下完可能要几十分钟到几个小时。\n\n"
+                            L"选「是」继续，选「否」退回无MV。";
+                        if (MessageBoxW(hwnd, question.c_str(), L"CppSekai 谱面下载器",
+                                MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) {
+                            gMvChoice = 0;
+                            ComboBox_SetCurSel(gMvCombo, 0);
+                            rebuildList(windowText(gSearch));
+                            setStatus("已保持无MV");
+                            return 0;
+                        }
+                    }
                     // The MV dropdown changes what "done" means for every row
                     // (see songIsDone): switching to 原曲/セカイ MV has to unlock
                     // the songs whose charts are on disk but whose MV is not.
@@ -3047,7 +3009,7 @@ namespace
                     // selection, which is why "add the MV to songs I already
                     // downloaded" was impossible - every row looked complete,
                     // greyed out, and refused its tick.
-                    gMvChoice = ComboBox_GetCurSel(gMvCombo);
+                    gMvChoice = picked;
                     rebuildList(windowText(gSearch));
                     return 0;
                 }
@@ -3058,6 +3020,7 @@ namespace
                     gOutDir = windowTextW(gOutDirEdit);
                     refreshDownloadedState();
                     rebuildList(windowText(gSearch));
+                    updateDetailPanel(gDetailSong);
                     // Remembered, so the next launch opens on the same folder.
                     gDlSettings.outDir = pathText(fs::path(gOutDir));
                     saveDlSettings(gDlSettings);
@@ -3136,6 +3099,43 @@ namespace
                                 : 0);
                         }
                     }
+                }
+                if (header->idFrom == kIdDetailList && header->hwndFrom == gDetailList) {
+                    if (header->code == LVN_ITEMCHANGED) {
+                        if (gSyncingDetail) {
+                            return 0;
+                        }
+                        // 已经在磁盘上的行、以及这首歌根本没有的难度：勾不上。
+                        // 点一下就把勾顶回去，并在状态栏说明原因 —— 以前这些行是
+                        // "禁用 + 不勾"的真按钮，改成 ListView 后没有逐行禁用的
+                        // 能力，用顶回去达到同样效果。
+                        const auto* change = reinterpret_cast<NMLISTVIEW*>(lParam);
+                        if ((change->uChanged & LVIF_STATE) != 0
+                            && (change->uNewState & LVIS_STATEIMAGEMASK) != 0) {
+                            const int row = change->iItem;
+                            if (row >= 0 && row < static_cast<int>(gDetailRows.size())
+                                && ListView_GetCheckState(gDetailList, row) != 0) {
+                                const DetailRow& detail = gDetailRows[static_cast<std::size_t>(row)];
+                                if (detail.kind == DetailRow::Note) {
+                                    gSyncingDetail = true;
+                                    ListView_SetCheckState(gDetailList, row, FALSE);
+                                    gSyncingDetail = false;
+                                    setStatus("这一行不是可下载的文件");
+                                } else if (detail.onDisk) {
+                                    gSyncingDetail = true;
+                                    ListView_SetCheckState(gDetailList, row, FALSE);
+                                    gSyncingDetail = false;
+                                    setStatus("这一项已经在输出目录里了");
+                                } else if (!detail.available) {
+                                    gSyncingDetail = true;
+                                    ListView_SetCheckState(gDetailList, row, FALSE);
+                                    gSyncingDetail = false;
+                                    setStatus("这首歌没有这一档");
+                                }
+                            }
+                        }
+                    }
+                    return 0;
                 }
                 if (header->idFrom == kIdAliasList && header->hwndFrom == gAliasList) {
                     if (header->code == LVN_GETDISPINFOW) {
@@ -3247,6 +3247,10 @@ namespace
                     clearAllTicks();
                     refreshDownloadedState();
                     rebuildList(windowText(gSearch));
+                    // A run just finished: the panel's ✓已下载 / 勾不上 states are
+                    // stale until it is rebuilt (previously it only refreshed when
+                    // the player picked the song again).
+                    updateDetailPanel(gDetailSong);
                 }
 
                 std::vector<std::string> lines;
@@ -3281,298 +3285,182 @@ namespace
     // actually has, both in real pixels with the scroll taken out. The gap
     // between them is the scroll range - but only the *body* scrolls (the pinned
     // footer never moves), so the range is measured against the body region.
-    bool detailScrollable()
+    // Two columns: the label, and the file it writes. Measured from the list's
+    // own client rect so a vertical scrollbar (about 17px) never pushes the
+    // second column out of view and no horizontal scrollbar appears.
+    void fitDetailColumns()
     {
-        return gDetailWantedHeight > 0 && gDetailHeight > 1
-            && gDetailWantedHeight > gDetailHeight;
+        RECT client{};
+        GetClientRect(gDetailList, &client);
+        const int listW = std::max(static_cast<int>(client.right), dp(120));
+        const int labelW = std::clamp(static_cast<int>(listW * 0.60f), dp(80),
+            std::max(dp(80), listW - dp(70)));
+        ListView_SetColumnWidth(gDetailList, 0, labelW);
+        ListView_SetColumnWidth(gDetailList, 1, std::max(dp(50), listW - labelW));
     }
 
-    // Vertical space the scrolling body has: the panel minus the pinned footer
-    // (two rows + clearance) and the offset the container starts at. Mirrors
-    // layoutDetailRows().
-    int detailBodySpace()
-    {
-        return std::max(dp(24), gDetailHeight - detailFooterHeight() - dp(42));
-    }
-
-    // Two pinned rows plus the clearance kept from the group box's bottom
-    // border. Must match layoutDetailRows().
-    int detailFooterHeight()
-    {
-        return dp(24) * 2 + dp(10);
-    }
-
-    int detailMaxScroll()
-    {
-        if (!detailScrollable()) {
-            return 0;
-        }
-        // The body block's unscrolled height is `wanted - footer - bodyTop`, so
-        // the excess over the container is exactly that minus the space it has.
-        const int bodyNeed = std::max(0, gDetailWantedHeight - detailFooterHeight() - dp(42));
-        return std::max(0, bodyNeed - detailBodySpace());
-    }
-
-    // Moves the panel by `delta` px and re-lays the rows out. Returns true when
-    // the offset actually changed (so the caller knows whether to repaint).
-    bool scrollDetail(int delta)
-    {
-        if (delta == 0) {
-            return false;
-        }
-        const int clamped = std::clamp(gDetailScroll + delta, 0, detailMaxScroll());
-        if (clamped == gDetailScroll) {
-            return false;
-        }
-        gDetailScroll = clamped;
-        layoutDetailRows(gDetailSong, gDetailScroll);
-        return true;
-    }
-
-    // Right-hand panel: which difficulty / vocal version / extras to fetch for
-    // the song currently selected in the list.
+    // -----------------------------------------------------------------------
+    // 下载内容 面板：重建列表
     //
-    // The rows are real controls stacked top-down, so the panel's own height is
-    // a hard limit: a song with six vocal versions needs ~390px, and anything
-    // past the group box used to paint over the alias panel below. Two things
-    // keep that from happening now:
-    //   1. the content's height is measured first and (re)layouted with it, so
-    //      layoutChildren() can hand the panel the room it needs;
-    //   2. if even the cap is not enough, the rows scroll (WM_MOUSEWHEEL over
-    //      the panel) and the group box clips whatever falls outside it.
+    // 一行 = 一个可以下的文件：五档难度 / 曲绘 / 元数据 / 每个演唱版本。
+    // **勾上 = 这次要下**。已经在磁盘上的行（以及这首歌根本没有的难度）勾不上：
+    // 用户去点它，LVN_ITEMCHANGED 里会把勾顶回去（和左边曲目表"已下载的行不许勾"
+    // 同一个做法），同时状态栏给一句原因。
+    //
+    // 面板以前是"一堆叠起来的按钮 + 自己写的滚动"，用户报的是"好多选项被遮住"
+    // （没有滚动条）。现在 ListView 自带滚动条 + 滚轮，行数多少都不影响可见性。
+    // -----------------------------------------------------------------------
     void updateDetailPanel(int songIndex)
     {
         gDetailSong = songIndex;
-        for (HWND check : gVocalChecks) {
-            DestroyWindow(check);
-        }
-        gVocalChecks.clear();
-        if (gDetailEmptyNote != nullptr) {
-            DestroyWindow(gDetailEmptyNote);
-            gDetailEmptyNote = nullptr;
-        }
-        // A new song starts at the top, and forgets how tall the last one was:
-        // laying out for the old song's needs would have grown the panel for a
-        // song that no longer exists.
-        gDetailScroll = 0;
-        gDetailWantedHeight = -1;
+        gDetailRows.clear();
+        gSyncingDetail = true;
+        ListView_DeleteAllItems(gDetailList);
+        const auto addRow = [&](DetailRow row, bool checked) {
+            const int index = static_cast<int>(gDetailRows.size());
+            gDetailRows.push_back(std::move(row));
+            LVITEMW item{};
+            item.mask = LVIF_TEXT;
+            item.iItem = index;
+            item.pszText = const_cast<wchar_t*>(gDetailRows.back().text.c_str());
+            ListView_InsertItem(gDetailList, &item);
+            ListView_SetItemText(gDetailList, index, 1,
+                const_cast<wchar_t*>(gDetailRows.back().file.c_str()));
+            ListView_SetCheckState(gDetailList, index, checked ? TRUE : FALSE);
+        };
+
         if (songIndex < 0 || songIndex >= static_cast<int>(gSongs.size())) {
             SetWindowTextW(gDetailTitle, L"（在左边选一首歌）");
-            layoutDetailRows(-1, 0);
-            updateDeleteButton();
+            gSyncingDetail = false;
             return;
         }
         const Song& song = gSongs[static_cast<std::size_t>(songIndex)];
+        const SongFiles files = static_cast<std::size_t>(songIndex) < gFiles.size()
+            ? gFiles[static_cast<std::size_t>(songIndex)]
+            : SongFiles{};
         const std::wstring title = L"#" + std::to_wstring(song.id) + L"  " + widen(song.title);
         SetWindowTextW(gDetailTitle, title.c_str());
-        layoutDetailRows(songIndex, 0);
-        // The measured content may be taller than the panel currently is (it
-        // starts at 55% of the column). Redoing the split hands the panel the
-        // room, and layoutChildren() re-enters here - so the second pass sees
-        // the taller panel and finds nothing left to grow into.
-        //
-        // Compared against gDetailHeight, not against the cap: a need that fits
-        // under the cap but not under the current height still has to be
-        // applied, and guarding on the cap alone left the panel at 55% with the
-        // rows clipped inside it.
-        if (gDetailWantedHeight > gDetailHeight) {
-            RECT client{};
-            GetClientRect(GetParent(gList), &client);
-            layoutChildren(GetParent(gList), client.right, client.bottom);
+
+        // 日志：无头自检（.workbuddy/tools/chartdl_detail_check.py）和用户报"为什么
+        // 说已下载完整"时都靠这一行。`勾` / `-` = 能不能勾，`有` / `无` = 磁盘上有没有。
+        std::string log = "[detail] " + id4(song.id) + ":";
+
+        for (int d = 0; d < 5; ++d) {
+            const int level = song.levels[static_cast<std::size_t>(d)];
+            // "这首歌有没有这一档"只在定数表认识这首歌时等于 `level > 0`。表里没有
+            // 这首歌（国服独占 / 比表新的歌）时五档全是 0，那时候一律当成"有"——
+            // 详见 design-notes/chartdl.md（2026-09-20 的"五个难度全灰"）。
+            const bool available = !song.levelsKnown || level > 0;
+            const bool onDisk = files.chart[d];
+            DetailRow row;
+            row.kind = DetailRow::Diff;
+            row.index = d;
+            row.onDisk = onDisk;
+            row.available = available;
+            std::wstring text = widen(kDiffNames[d]);
+            std::string state;
+            if (!available) {
+                text += L"  （没有这一档）";
+                state = "none";
+            } else if (level > 0) {
+                text += L"  Lv." + std::to_wstring(level);
+                state = "Lv" + std::to_string(level);
+            } else {
+                state = "-"; // 表里没这首歌的定数：能下，但没数字可显示
+            }
+            if (onDisk) {
+                text += L"   ✓已下载";
+                state += "/have";
+            }
+            const std::string logText = std::string(kDiffNames[d]) + "=" + state;
+            row.text = text;
+            row.file = widen(id4(song.id) + "_" + kDiffNames[d] + ".sus");
+            row.label = logText;
+            log += " " + logText;
+            addRow(std::move(row), available && !onDisk);
         }
+
+        {
+            DetailRow row;
+            row.kind = DetailRow::Jacket;
+            row.onDisk = files.jacket;
+            row.text = files.jacket ? L"曲绘   ✓已下载" : L"曲绘";
+            row.file = widen(id4(song.id) + ".png");
+            row.label = files.jacket ? "jacket=have" : "jacket";
+            log += " " + row.label;
+            const bool check = !files.jacket;
+            addRow(std::move(row), check);
+        }
+        {
+            DetailRow row;
+            row.kind = DetailRow::Sidecar;
+            row.onDisk = files.sidecar;
+            row.text = files.sidecar ? L"元数据   ✓已下载" : L"元数据";
+            row.file = widen(id4(song.id) + ".json");
+            row.label = files.sidecar ? "sidecar=have" : "sidecar";
+            log += " " + row.label;
+            const bool check = !files.sidecar;
+            addRow(std::move(row), check);
+        }
+
+        if (song.vocals.empty()) {
+            DetailRow row;
+            row.kind = DetailRow::Note;
+            row.available = false;
+            row.text = L"（这首歌没有演唱版本数据）";
+            row.label = "vocals=none";
+            log += " vocals=none";
+            addRow(std::move(row), false);
+        } else {
+            for (std::size_t v = 0; v < song.vocals.size(); ++v) {
+                const VocalVersion& version = song.vocals[v];
+                const bool onDisk = v < files.vocal.size() && files.vocal[v];
+                DetailRow row;
+                row.kind = DetailRow::Vocal;
+                row.index = static_cast<int>(v);
+                row.onDisk = onDisk;
+                const std::string asset =
+                    version.asset.empty() ? id4(song.id) + "_01" : version.asset;
+                row.label = asset + (onDisk ? "=have" : "");
+                std::wstring text = L"♪ " + widen(version.caption.empty() ? version.type
+                                                                          : version.caption);
+                if (!version.singers.empty()) {
+                    text += L"  " + widen(version.singers);
+                }
+                if (onDisk) {
+                    text += L"   ✓已下载";
+                }
+                row.text = text;
+                row.file = widen(asset + ".mp3");
+                log += " " + row.label;
+                const bool check = !onDisk;
+                addRow(std::move(row), check);
+            }
+        }
+        gSyncingDetail = false;
+        fitDetailColumns();
+        log += "  (" + std::to_string(gDetailRows.size()) + " rows)";
+        // note() 而不是 logLine(): 这份是给无头自检和报障的人看的（每换一次选中
+        // 就一行），不该把界面上那个日志框刷满。
+        note(log);
+        // 换歌回到第一行：否则上一首滚到第 8 行，这一首只剩 3 行时列表是空的。
+        ListView_EnsureVisible(gDetailList, 0, FALSE);
         updateDeleteButton();
     }
 
-    // Lays the detail rows out for one song at a given scroll offset. Split out
-    // of updateDetailPanel() because the panel is re-scrolled (wheel) and
-    // re-laid-out (splitter drag, window resize) without the song changing.
-    //
-    // Layout is "pinned footer, scrolling body": 曲绘 and 元数据 are anchored to
-    // the bottom edge and never move, while the difficulty + vocal block above
-    // them scrolls inside a dedicated container window. Those two are the ones
-    // that decide what a download actually contains, so they must not be the
-    // rows that fall off the panel - and they are also always exactly two rows,
-    // which makes them a reliable anchor.
-    //
-    // The scrolling rows live in gDetailBody, a plain child of the group box,
-    // rather than directly in the group box. Neither a group box nor a static
-    // clips its children on all four sides, so a scrolled row would otherwise
-    // print itself over the toolbar above the panel; a window with no special
-    // handling beyond plain painting does clip, which is what makes a scroll
-    // container work.
-    void layoutDetailRows(int songIndex, int scrollPx)
+    // Only the group box's title row is positioned here now - the list itself is
+    // placed by layoutChildren() (it fills the box whatever the split is).
+    void layoutDetailRows(int songIndex)
     {
-        const HWND parent = GetParent(gList);
-        const HWND group = gDetailGroup != nullptr ? gDetailGroup
-                                                   : GetDlgItem(parent, kIdDetailGroup);
-        if (group == nullptr) {
+        (void)songIndex;
+        if (gDetailGroup == nullptr || gDetailTitle == nullptr) {
             return;
         }
         RECT panel{};
-        GetClientRect(group, &panel);
-        const int panelW = static_cast<int>(panel.right);
-        const int panelH = static_cast<int>(panel.bottom);
-        const int contentWidth = std::max(dp(40), panelW - dp(28));
-        const int baseX = dp(14);
-        const int rowHeight = dp(24);
-        const int gap = dp(8);
-        // The pinned pair occupies the bottom two rows plus a little clearance
-        // from the group box border.
-        const int footerH = detailFooterHeight();
-        // The scroll container covers the body region only, so a row can never
-        // be visible outside it. It starts below the title row (which the group
-        // box owns, so it never scrolls) and ends above the pinned footer.
-        const int bodyTop = dp(42);
-        const int bodyH = std::max(dp(24), panelH - footerH - bodyTop);
-        const HWND body = gDetailBody;
-        if (body != nullptr) {
-            SetWindowPos(body, nullptr, 0, bodyTop, panelW, bodyH,
-                SWP_NOZORDER | SWP_NOACTIVATE);
-        }
-        // The scroll offset applies inside the container only, so y is relative
-        // to the container's own top - a small pad keeps the first row off the
-        // container edge, then the scroll is subtracted.
-        const int bodyPad = dp(4);
-        int y = bodyPad - scrollPx;
-
-        // Group-box coordinates, in the group box the title is a child of - it
-        // is not in the scroll container, so the offset stays fixed while rows
-        // slide under it.
-        SetWindowPos(gDetailTitle, nullptr, baseX, dp(18), contentWidth, dp(18),
+        GetClientRect(gDetailGroup, &panel);
+        SetWindowPos(gDetailTitle, nullptr, dp(14), dp(18), std::max(dp(40),
+                         static_cast<int>(panel.right) - dp(28)), dp(18),
             SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-
-        // Laying a row out is also what makes it visible: the detail controls
-        // are born hidden (see WM_CREATE), so nothing is ever painted at the
-        // 10x10 creation rect.
-        const auto placeRow = [&](HWND control, int rowY) {
-            SetWindowPos(control, nullptr, baseX, rowY, contentWidth, rowHeight,
-                SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-        };
-
-        // Pinned footer, positioned from the panel's bottom edge so it stays put
-        // no matter how tall the panel is or how far the body has scrolled.
-        const int sidecarY = panelH - dp(12) - rowHeight;
-        const int jacketY = sidecarY - rowHeight;
-
-        const SongFiles files = (songIndex >= 0 && static_cast<std::size_t>(songIndex) < gFiles.size())
-            ? gFiles[static_cast<std::size_t>(songIndex)]
-            : SongFiles{};
-        const bool validSong =
-            songIndex >= 0 && songIndex < static_cast<int>(gSongs.size());
-
-        if (!validSong) {
-            // Nothing selected: no rows at all, just the prompt in the title.
-            // The difficulty boxes are hidden rather than left where the last
-            // song put them - and at startup, rather than left at the 10x10
-            // creation rect, where the (now correctly sized) body would show
-            // five ghost checkboxes stacked on top of each other.
-            for (HWND check : gDiffChecks) {
-                ShowWindow(check, SW_HIDE);
-            }
-            gDetailWantedHeight = bodyTop + rowHeight * 2 + footerH;
-            SetWindowTextW(gJacketCheck, L"曲绘");
-            EnableWindow(gJacketCheck, FALSE);
-            placeRow(gJacketCheck, jacketY);
-            SetWindowTextW(gSidecarCheck, L"元数据 (sidecar json)");
-            EnableWindow(gSidecarCheck, FALSE);
-            placeRow(gSidecarCheck, sidecarY);
-            return;
-        }
-        const Song& song = gSongs[static_cast<std::size_t>(songIndex)];
-
-        for (int d = 0; d < 5; ++d) {
-            const int level = song.levels[d];
-            // "Has this difficulty" is `level > 0` *only* when the official
-            // level table actually knows the song. For anything else - the
-            // CN-only songs, which the shipped music-levels.json had no row for
-            // at all, and any JP song newer than the table - all five levels
-            // read 0, and gating on that alone greyed out every difficulty box
-            // and left the song with nothing but its jacket and its BGM to
-            // download. The charts are there (the bucket serves all five); it
-            // was only the table that had not caught up.
-            const bool available = !song.levelsKnown || level > 0;
-            const bool onDisk = files.chart[d];
-            std::wstring label = widen(kDiffNames[d]);
-            if (level > 0) {
-                label += L"  Lv." + std::to_wstring(level);
-            } else if (!available) {
-                label += L"  （无）";
-            }
-            if (onDisk) {
-                label += L"  已下载";
-            }
-            SetWindowTextW(gDiffChecks[d], label.c_str());
-            // Already there: the box is disabled *and* unticked, so it can never
-            // end up in the queue again.
-            EnableWindow(gDiffChecks[d], (available && !onDisk) ? TRUE : FALSE);
-            SendMessageW(gDiffChecks[d], BM_SETCHECK,
-                (available && !onDisk) ? BST_CHECKED : BST_UNCHECKED, 0);
-            placeRow(gDiffChecks[d], y);
-            y += rowHeight;
-        }
-        y += gap;
-        for (std::size_t v = 0; v < song.vocals.size(); ++v) {
-            // One control per version. The id is kIdVocalBase + v, so a second
-            // row for the same v would be a second window with the same id under
-            // the same parent - GetDlgItem can only ever return one of them, and
-            // the queue reads *both* (gVocalChecks), which queued the same BGM
-            // twice. Seen on the packaged 2026-09-20 build as two identical
-            // "バーチャル・シンガーver." rows: this is the cheap guard, and the
-            // duplicate job it caused is dropped again in queueSong regardless.
-            if (GetDlgItem(body, kIdVocalBase + static_cast<int>(v)) != nullptr) {
-                continue;
-            }
-            const VocalVersion& version = song.vocals[v];
-            const bool onDisk = v < files.vocal.size() && files.vocal[v];
-            std::wstring label = widen(version.caption.empty() ? version.type : version.caption);
-            if (!version.singers.empty()) {
-                label += L"  " + widen(version.singers);
-            }
-            if (onDisk) {
-                label += L"  已下载";
-            }
-            HWND check = CreateWindowExW(0, L"BUTTON", label.c_str(),
-                WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | WS_CLIPSIBLINGS, baseX, y, contentWidth,
-                rowHeight, body, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdVocalBase + v)),
-                nullptr, nullptr);
-            SendMessageW(check, WM_SETFONT, reinterpret_cast<WPARAM>(gFont), TRUE);
-            SendMessageW(check, BM_SETCHECK, onDisk ? BST_UNCHECKED : BST_CHECKED, 0);
-            EnableWindow(check, onDisk ? FALSE : TRUE);
-            gVocalChecks.push_back(check);
-            y += rowHeight;
-        }
-        if (song.vocals.empty()) {
-            HWND none = CreateWindowExW(0, L"STATIC", L"（没有演唱版本数据）",
-                WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS, baseX, y, contentWidth, rowHeight, body,
-                nullptr, nullptr, nullptr);
-            SendMessageW(none, WM_SETFONT, reinterpret_cast<WPARAM>(gFont), TRUE);
-            gDetailEmptyNote = none;
-            y += rowHeight;
-        }
-        // The body block's own bottom, before the scroll offset is taken back
-        // out. What the panel must reserve for everything to fit unscrolled is
-        // this plus the pinned footer; it is reported unscrolled on purpose,
-        // because layoutChildren() sizes the panel from it and it must not
-        // depend on the current scroll offset (or scrolling would resize the
-        // panel under the user).
-        gDetailWantedHeight = (y + scrollPx) + footerH;
-        // Rows start right under the title, which lives in the group box, so the
-        // measured body is offset by however far down the container starts.
-        gDetailWantedHeight += bodyTop;
-
-        SetWindowTextW(gJacketCheck, files.jacket ? L"曲绘 已下载" : L"曲绘");
-        EnableWindow(gJacketCheck, files.jacket ? FALSE : TRUE);
-        SendMessageW(gJacketCheck, BM_SETCHECK, files.jacket ? BST_UNCHECKED : BST_CHECKED, 0);
-        placeRow(gJacketCheck, jacketY);
-
-        SetWindowTextW(gSidecarCheck,
-            files.sidecar ? L"元数据 (sidecar json) 已下载" : L"元数据 (sidecar json)");
-        EnableWindow(gSidecarCheck, files.sidecar ? FALSE : TRUE);
-        SendMessageW(gSidecarCheck, BM_SETCHECK, files.sidecar ? BST_UNCHECKED : BST_CHECKED, 0);
-        placeRow(gSidecarCheck, sidecarY);
-
-        // (The wanted height was already published above the footer, where the
-        // unscrolled body bottom is still known.)
     }
 
     // --screenshot: grab the window with GDI (no screen capture, no input) so
@@ -3749,19 +3637,21 @@ namespace
                 + " song=" + std::to_string(gDetailSong));
             deleteSelectedSongFiles();
         }
-        // Headless check hook: drive the detail panel's scroll, which is
-        // otherwise only reachable by putting the wheel over the 下载内容 group
-        // box. Positive = down. Reported in the log so a check can assert the
-        // panel actually moved rather than trusting the PNG.
-        if (scrollNotches != 0 && detailScrollable()) {
-            const int before = gDetailScroll;
-            for (int i = 0; i < std::abs(scrollNotches); ++i) {
-                scrollDetail(scrollNotches > 0 ? dp(48) : -dp(48));
-            }
-            note("[detail] scroll " + std::to_string(before) + " -> "
-                + std::to_string(gDetailScroll) + " / max " + std::to_string(detailMaxScroll())
-                + " (wanted " + std::to_string(gDetailWantedHeight) + ", panel "
-                + std::to_string(gDetailHeight) + ")");
+        // Headless check hook: drive the 下载内容 list's scroll, which is
+        // otherwise only reachable with the wheel. Positive = down. Reported in
+        // the log so a check can assert the list really moved instead of trusting
+        // the PNG. (The list owns scrolling now: LVM_SCROLL by `notches × row
+        // height`, so the numbers stay in the same units as before.)
+        if (scrollNotches != 0) {
+            const int before = ListView_GetTopIndex(gDetailList);
+            const int step = dp(24);
+            // LVM_SCROLL: positive dy scrolls the *content* up (= down the list).
+            const int dy = (scrollNotches > 0 ? 1 : -1) * step * std::abs(scrollNotches);
+            ListView_Scroll(gDetailList, 0, dy);
+            note("[detail] scroll top " + std::to_string(before) + " -> "
+                + std::to_string(ListView_GetTopIndex(gDetailList)) + " / "
+                + std::to_string(ListView_GetItemCount(gDetailList)) + " rows, list "
+                + std::to_string(gDetailHeight) + "px");
         }
         if (openSettingsAtStart) {
             openSettingsWindow(hwnd);
