@@ -117,11 +117,22 @@ for m in json.load(open('musics.json', encoding='utf-8')):
 ### 1. 谱面
 
 ```
-https://assets.unipjsk.com/startapp/music/music_score/<id4>_01/<难度>
+# 日服（id < 10000）：Sekai Viewer 的 JP 镜像
+https://storage.sekai.best/sekai-jp-assets/music/music_score/<id4>_01/<难度>.txt
+
+# 国服独有（id >= 10000）：同一个站的 CN 镜像，路径形状一样
+https://storage.sekai.best/sekai-cn-assets/music/music_score/<id4>_01/<难度>.txt
 ```
 
-注意：**末尾没有 `.sus` 扩展名**，下载后要自己改名成 `<id4>_<难度>.sus`。
-`<难度>` 就是 `easy` / `normal` / `hard` / `expert` / `master`。
+⚠️ **2026-12-04 起 unipjsk 的 `/startapp/music/music_score/` 整个目录一律 403**
+（任何文件名 / UA 都一样；同一台机器上的曲绘和 mp3 仍是 200），所以老的
+`https://assets.unipjsk.com/startapp/music/music_score/<id4>_01/<难度>` 已经不能用了
+—— 表现就是 `chartdl` 一片 `[fail] ... HTTP 403`、成功 0。**内容没变**：镜像上的
+`<难度>.txt` 就是同样的 SUS 文本（`0138_01/master.txt` 与本地 `0138_master.sus`
+都是 79390 B，逐字节相同）。`chartdl.exe` 现在走镜像、把老地址留作兜底。
+
+`<难度>` 就是 `easy` / `normal` / `hard` / `expert` / `master`。下载后要自己改名成
+`<id4>_<难度>.sus`。
 
 ### 2. BGM
 
@@ -157,10 +168,10 @@ ID=0075
 DIR=charts
 mkdir -p "$DIR"
 
-# 5 个难度的谱面
+# 5 个难度的谱面（2026-12-04 起 unipjsk 的 music_score 目录 403，改走镜像）
 for d in easy normal hard expert master; do
     curl -s --max-time 60 -o "$DIR/${ID}_${d}.sus" \
-        "https://assets.unipjsk.com/startapp/music/music_score/${ID}_01/$d"
+        "https://storage.sekai.best/sekai-jp-assets/music/music_score/${ID}_01/$d.txt"
 done
 
 # BGM：短版 → 原曲版 依次尝试

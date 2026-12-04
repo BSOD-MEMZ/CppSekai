@@ -539,10 +539,10 @@ levelFactor = 1 + max(0, lv-5) × 0.005
 
 | 资源 | 站 | URL 模板 |
 |---|---|---|
-| 谱面（SUS/json） | unipjsk | `https://assets.unipjsk.com/startapp/music/music_score/{id4}_01/{diff}` |
+| 谱面（SUS/json） | sekai.best | `https://storage.sekai.best/sekai-jp-assets/music/music_score/{id4}_01/{diff}.txt`（**2026-12-04 起**；unipjsk 的 `music_score` 目录已整目录 403） |
 | BGM | unipjsk | `https://assets.unipjsk.com/ondemand/music/long/{asset}/{asset}.mp3` |
 | 曲绘 | unipjsk | `https://assets.unipjsk.com/startapp/music/jacket/{stem}/{stem}.png` |
-| 国服独占（id ≥ 11000） | sekai.best | `https://storage.sekai.best/sekai-cn-assets/...`（同 unipjsk 布局） |
+| 国服独占（id ≥ 11000） | sekai.best | `https://storage.sekai.best/sekai-cn-assets/...`（同 unipjsk 布局，谱面也是 `.txt`） |
 | **2D MV（mp4/usm）** | **exmeaning** | `https://storage.exmeaning.com/sekai-jp-assets/live/2dmode/original_mv/{id4}/{id4}.mp4`（旧的 `.usm` 已 404） |
 | **2D MV 构建数据** | exmeaning | `.../{id4}/moviebundlebuilddata.json` |
 | 2D 无 MV 兜底背景 | exmeaning | `.../live/2dmode/background/default/default.png` |

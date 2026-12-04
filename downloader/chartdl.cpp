@@ -842,24 +842,38 @@ fs::path sidecarPath(const fs::path& dir, int id)
 // ---------------------------------------------------------------------------
 // Where the files come from
 //
-// Two sources, picked by id:
-//   * id <  10000 - the Japanese server table, mirrored by unipjsk. Everything
-//     the game has in common with the CN server lives here.
+// Three sources, picked by id:
+//   * id <  10000 - the Japanese server table. **谱面**走 Sekai Viewer 的 JP 镜像
+//     （`storage.sekai.best/sekai-jp-assets`），音频 / 曲绘仍走 unipjsk。
 //   * id >= 10000 - CN-only songs (11001+). unipjsk does not carry them (every
 //     path 404s), but Sekai Viewer mirrors the CN asset bundle on S3, and the
-//     layout there differs: scores keep their ".txt" extension, vocal assets
-//     are named vs_/se_/an_ instead of vocal_s_/sekai_/another_, jackets use
-//     the 5-digit "jacket_s_11017".
+//     layout there differs: vocal assets are named vs_/se_/an_ instead of
+//     vocal_s_/sekai_/another_, jackets use the 5-digit "jacket_s_11017".
+//     两边的谱面都是 `<id4>_01/<diff>.txt`。
 // The id is a reliable discriminator - the JP table tops out at 804.
+//
+// 2026-12-04：**unipjsk 的 `/startapp/music/music_score/` 整个目录开始一律 403**
+// （任何文件名、任何 UA 都一样；同一台机器上的 jacket / mp3 还是 200，所以不是 IP
+// 或 UA 被封，是这个目录不再公开）。表现就是 chartdl 一片
+// `[fail] 0138_master.sus HTTP 403`、成功 0。换成 sekai.best 的 JP 镜像后
+// 内容逐字节相同（`0138_01/master.txt` 79390 B = 本地 `0138_master.sus` 79390 B）。
+// 老地址留着当兜底：镜像偶尔会缺一首刚上的歌，而 unipjsk 哪天恢复了也还能用。
 // ---------------------------------------------------------------------------
 constexpr int kCnIdMin = 10000;
 constexpr const char* kCnAssetBase = "https://storage.sekai.best/sekai-cn-assets";
+constexpr const char* kJpAssetBase = "https://storage.sekai.best/sekai-jp-assets";
 
 std::string chartUrl(const Song& song, const char* diff)
 {
+    const char* base = song.id >= kCnIdMin ? kCnAssetBase : kJpAssetBase;
+    return std::string(base) + "/music/music_score/" + id4(song.id) + "_01/" + diff + ".txt";
+}
+
+// 老的 unipjsk 谱面地址（现在 403，只当兜底；CN 歌它没有）。
+std::string chartUrlLegacy(const Song& song, const char* diff)
+{
     if (song.id >= kCnIdMin) {
-        return std::string(kCnAssetBase) + "/music/music_score/" + id4(song.id) + "_01/"
-            + diff + ".txt";
+        return {};
     }
     return "https://assets.unipjsk.com/startapp/music/music_score/" + id4(song.id) + "_01/" + diff;
 }
@@ -1065,7 +1079,9 @@ void queueSong(const Song& song, const Request& request, const fs::path& dir, bo
         // a request). Unknown levels keep all five - a CN-only song with no row
         // in music-levels.json must not silently lose its charts.
         if (request.diffs[d] && (!song.levelsKnown || song.levels[static_cast<std::size_t>(d)] > 0)) {
-            add(chartUrl(song, kDiffNames[d]), chartPath(dir, song.id, kDiffNames[d]));
+            // 镜像优先、unipjsk 兜底。同一个本地文件名，两个 URL 只是来源不同。
+            add(chartUrl(song, kDiffNames[d]), chartPath(dir, song.id, kDiffNames[d]),
+                chartUrlLegacy(song, kDiffNames[d]), chartPath(dir, song.id, kDiffNames[d]));
         }
     }
     for (const size_t index : request.vocalIndexes) {
@@ -1191,10 +1207,11 @@ void worker()
             }
         };
         fetch();
-        // A 404 means "this mirror does not have that container", not "this song
-        // has no MV": the 2D MV mirror switched from .usm to .mp4 on 2026-12-03.
-        // The job carries the other URL and the path that belongs to it.
-        if (!ok && !fallbackUrl.empty() && error.rfind("HTTP 404", 0) == 0) {
+        // 服务器给了 HTTP 状态就说明这个 URL 是死路，别重试，换 job 里那条备用
+        // URL：404 = 这个镜像没有那个容器（2D MV 2026-12-03 从 .usm 换成 .mp4），
+        // 403 = 这个目录不再公开（unipjsk 的 music_score，2026-12-04 起）。
+        // 两个都只有"另一个 URL 也拿不到"才算失败。
+        if (!ok && !fallbackUrl.empty() && error.rfind("HTTP ", 0) == 0) {
             out.close();
             std::error_code removeEc;
             fs::remove(partPath, removeEc);
