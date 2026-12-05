@@ -330,6 +330,7 @@ rm music-levels.json && bash setup.sh
 | 同一首歌散成 5 条 | 文件名里解析不出曲目 id，命名改成 `0075_expert.sus` 这种 |
 | 只有 5 个难度格 | 正常，只支持 easy～master |
 | 完全没有声音 | 少了 `charts/<id4>.mp3`；或两个 BGM 地址都 404，需自备音频 |
+| `chartdl` 在 Win7 上整批 403，同一份在 Win10 正常 | Win7 默认只说 TLS 1.0/1.1，镜像要求 TLS 1.2 → 装 **KB3140245**（或打开 `DefaultSecureProtocols`）重启。日志里 `[http] tls protocols` 那行能确认；如果显示 `HTTP 403` 则是系统代理在挡，`netsh winhttp reset proxy` 试试。详见 README 的 FAQ |
 | 音画错位约 9 秒 | sidecar 加 `"fillerSec": 9.0`（或 `"offset": 9000`） |
 | 曲绘是紫色占位块 | `charts/<id4>.png` 没下到，或曲绘 URL 用错了位数（必须是 **3 位**） |
 | 难度数字变了 | `music-levels.json` 是按官方表生成的，会随游戏版本更新 |

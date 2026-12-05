@@ -5,13 +5,23 @@
 # Usage:
 #   bash setup.sh                # toolchain + assets
 #   bash setup.sh --assets-only  # assets only (for a binary release: no compiler)
-#   bash setup.sh --charts       # also download sample charts + BGM (unipjsk)
+#   bash setup.sh --charts       # also download sample charts + BGM
+#     --charts 的谱面来自 Sekai Viewer 的 JP 镜像（storage.sekai.best），BGM 仍来自
+#     unipjsk。**2026-12-04 起 unipjsk 的 /startapp/music/music_score/ 整目录 403**
+#     （任何文件名 / UA 都一样，同一台机器上的曲绘和 mp3 仍是 200），所以谱面那条
+#     路径已经不能用了 —— 发布包里 setup.sh 还指着它正是"打包出来还是 403"的原因。
 set -e
 cd "$(dirname "$0")"
 
 ASSETS_ONLY=0
+WITH_CHARTS=0
 for arg in "$@"; do
-    [ "$arg" = "--assets-only" ] && ASSETS_ONLY=1
+    case "$arg" in
+        --assets-only) ASSETS_ONLY=1 ;;
+        --charts) WITH_CHARTS=1 ;;
+        # 以前这里只认 `$1`，`setup.sh --assets-only --charts` 会静默地不下谱面。
+        -*) echo "[setup] unknown option: $arg" >&2; exit 1 ;;
+    esac
 done
 
 ZIG_VERSION=0.14.1
@@ -85,20 +95,38 @@ else
     echo "[setup] music-levels.json already present"
 fi
 
-# --- optional: sample charts + BGM from unipjsk ------------------------------
-if [ "$1" == "--charts" ]; then
+# --- optional: sample charts + BGM -------------------------------------------
+# 谱面走 Sekai Viewer 的 JP 镜像（`<id4>_01/<难度>.txt`，内容与 unipjsk 原来那份
+# 逐字节相同）；BGM 仍走 unipjsk 的 ondemand（那条还有效）。
+# curl 一律带 -f：不带的话 403 / 404 会把错误页正文写进 .sus，游戏拿到一个"能读
+# 但没音符"的谱面，比直接失败更难查。
+if [ "$WITH_CHARTS" = "1" ]; then
     mkdir -p charts
-    # Every difficulty, so the song select shows all five pads. The score files
-    # are small; the BGM/jacket are shared per song.
+    score_ok=0
+    score_bad=0
     for id in 0075 0127; do
         for diff in easy normal hard expert master; do
-            [ -f "charts/${id}_${diff}.sus" ] || curl -s --max-time 60 -o "charts/${id}_${diff}.sus" \
-                "https://assets.unipjsk.com/startapp/music/music_score/${id}_01/${diff}"
+            target="charts/${id}_${diff}.sus"
+            [ -f "$target" ] && continue
+            if curl -sf --max-time 60 -o "$target" \
+                "https://storage.sekai.best/sekai-jp-assets/music/music_score/${id}_01/${diff}.txt"; then
+                score_ok=$((score_ok + 1))
+            else
+                rm -f "$target"
+                score_bad=$((score_bad + 1))
+            fi
         done
-        [ -f "charts/${id}.mp3" ] || curl -s --max-time 300 -o "charts/${id}.mp3" \
-            "https://assets.unipjsk.com/ondemand/music/long/se_${id}_01/se_${id}_01.mp3"
+        # BGM：先短版（セカイver），没有再试原曲完整版，和 CHARTS.md 写的顺序一致。
+        if [ ! -f "charts/${id}.mp3" ]; then
+            curl -sf --max-time 300 -o "charts/${id}.mp3" \
+                "https://assets.unipjsk.com/ondemand/music/long/se_${id}_01/se_${id}_01.mp3" \
+            || curl -sf --max-time 300 -o "charts/${id}.mp3" \
+                "https://assets.unipjsk.com/ondemand/music/long/${id}_01/${id}_01.mp3" \
+            || { rm -f "charts/${id}.mp3"; echo "[setup] warn: no BGM for ${id} (mirror may not carry it)"; }
+        fi
     done
-    echo "[setup] charts downloaded (0075 / 0127, all difficulties)"
+    echo "[setup] charts: ${score_ok} downloaded, ${score_bad} failed (0075 / 0127, all difficulties)"
+    [ "$score_bad" -eq 0 ] || echo "[setup] warn: 有谱面没下到 —— 镜像可能又换地址了，见 CHARTS.md"
 fi
 
 echo "[setup] done. Next: bash build.sh"

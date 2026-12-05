@@ -393,6 +393,17 @@ cppsekai [--sus <file.sus>] [--bgm <audio>] [--charts <dir>] [--cover <image>]
 ./build/chartdl.exe --download 75,127 --out ../charts --force
 ```
 
+**网络自检**（排查"同一份 exe，Win10 能下、Win7 全 403"这类问题的一线工具）：
+
+```bash
+./build/chartdl.exe --net-test          # 试 0138 这一首
+./build/chartdl.exe --net-test 75       # 指定歌 id
+```
+
+谱面 / 曲绘 / BGM / MV 各发一个请求，逐条打 URL 和**原始错误**（HTTP 状态或
+winhttp 错误码），外加一行 `[http] tls protocols 0x...` —— TLS1.2 有没有开、
+是不是代理在挡，一眼能看出来。退出码 0 = 全部通过。
+
 无头自检开关（配 `--screenshot` 用，见 `.workbuddy/tools/chartdl_*_check.py`）：
 `--select <row>`、`--scroll-detail <n>`（滚「下载内容」列表，日志打
 `[detail] scroll top a -> b`）、`--open-settings`、`--dpi <96|120|144|192>`、

@@ -108,3 +108,34 @@
 `[detail] scroll top a -> b`。三个工具都顺手修了 Pillow 的导入顺序（原来先把
 `~/.workbuddy/...` 那个 venv 插到 `sys.path[0]`，ABI 一变就是
 `ImportError: cannot import name '_imaging'`）。
+
+### 2026-12-05：同一个 exe，Win10 能下、Win7 整批 403
+
+用户报「`dist/CppSekai-2026-12-05` 里的 chartdl，Win10 正常、Win7 403」。查下来是
+**两层**问题，都不是换源没换干净：
+
+1. **Win7 的 WinHTTP 默认只谈 TLS 1.0 / 1.1**（要 TLS 1.2 得系统打过 KB3140245 并且
+   注册表 `DefaultSecureProtocols` 开过）。镜像现在要求 TLS 1.2，老协议直接被挡 ——
+   典型表现就是 Cloudflare 返回 403 或握手失败。已经在 `http::get` 里对每个会话
+   设 `WINHTTP_OPTION_SECURE_PROTOCOLS`（TLS1.0|1.1|1.2，老系统不认识就逐档退到
+   只有 1.2），并把结果打一行 `[http] tls protocols 0x...`（每个进程一次）。
+   这行是唯一能在用户机器上确认"到底开到哪一档"的东西。
+2. **错误信息把真正的原因盖掉了**：换源兜底（sekai.best 失败 → 老 unipjsk 地址）
+   会覆盖 `error`，日志里只剩兜底那条的 `HTTP 403`，看起来就像"换了源还是 403"。
+   现在：每次失败打一行 `[http] <url> -> <错误>`；队列行的备注同时带上两次尝试的
+   错误；WinHTTP 的失败码翻成人话（`describeWinHttp`：12029 连不上 / 12007 DNS /
+   12175 TLS 握手失败 / 12157 安全通道…）。**排查这类问题先看这两行。**
+
+顺带修的三件（同一轮）：
+
+- **发布包里的 `setup.sh --charts` 还指着 unipjsk 的 `music_score`（整目录 403）** ——
+  这才是"打包出来还是 403"的另一半：`chartdl.exe` 早就换源了，附带脚本没换。
+  现在走 `storage.sekai.best/sekai-jp-assets`，curl 全部加 `-f`（以前 403/404 会把
+  错误页写进 `.sus`，游戏拿到"能读没音符"的谱面更难查）；`--assets-only --charts`
+  这种参数顺序以前会静默跳过谱面，改成真正的循环。
+- **`package.sh` 加资源地址闸门**：随包文本里还有那条死链，或 `chartdl.exe` 里查不到
+  新镜像地址（= 打了旧 exe），就拒绝出包；`CPSEKAI_SKIP_URL_CHECK=1` 可跳过。
+- **`package.sh` 的 zip 步骤**：`Compress-Archive` 在有些机器上模块加载不了
+  （`The 'Compress-Archive' command was found ... but the module could not be loaded`），
+  包做完了却没有 zip。改用 .NET 的 `ZipFile.CreateFromDirectory(..., includeBaseDirectory: true)`，
+  不依赖任何 PS 模块，且保持压缩包根目录是 `CppSekai-<ver>/`；生成失败会直接报错退出。

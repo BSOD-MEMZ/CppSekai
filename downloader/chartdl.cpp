@@ -62,6 +62,10 @@ namespace fs = std::filesystem;
 // ---------------------------------------------------------------------------
 // Minimal WinHTTP wrapper
 // ---------------------------------------------------------------------------
+// Defined further down (the download-job logging); declared here because the HTTP
+// layer reports its TLS setup through it.
+void note(const std::string& text);
+
 namespace http
 {
 constexpr unsigned long kSecure = 0x00800000; // WINHTTP_FLAG_SECURE
@@ -156,6 +160,27 @@ bool splitUrl(const std::string& url, std::wstring& host, std::wstring& object, 
     return !host.empty();
 }
 
+// WinHTTP 的失败几乎全是"request failed"这一句，光看日志分不出是 DNS、代理、
+// TLS 还是网络断了。把 GetLastError() 的码带出来，并给常见的几条翻成人话
+// （2026-12-05：Win7 上整批 403 的排查就卡在"只有一句 request failed"）。
+std::string describeWinHttp(unsigned long code)
+{
+    std::string out = "winhttp " + std::to_string(code);
+    switch (code) {
+        case 12002: out += "（超时）"; break;
+        case 12007: out += "（域名解析失败）"; break;
+        case 12017: out += "（请求被取消）"; break;
+        case 12029: out += "（连不上服务器：网络 / 防火墙 / 代理）"; break;
+        case 12045: out += "（证书不受信任）"; break;
+        case 12057: out += "（证书吊销信息不可用）"; break;
+        case 12157: out += "（安全通道错误：TLS 版本 / 加密套件被拒）"; break;
+        case 12175: out += "（TLS 握手失败：老系统没开 TLS1.2（Win7 要 KB3140245），"
+                          "或代理在做中间人）"; break;
+        default: break;
+    }
+    return out;
+}
+
 // Streaming GET. `onChunk(data, len, received, total)` returning false aborts.
 // Writes nothing itself - the caller owns the file.
 // One WinHTTP session per *worker thread*, plus its connection to the asset
@@ -219,6 +244,47 @@ bool get(const std::string& url, const std::function<bool(const char*, size_t, l
         if (a.setTimeouts != nullptr) {
             a.setTimeouts(cached.session, 15000, 15000, 30000, 30000);
         }
+        // ---- TLS ---------------------------------------------------------------
+        // Win7 的 WinHTTP 默认只谈 TLS 1.0 / 1.1（要 TLS 1.2 还得系统打过
+        // KB3140245、并且注册表 DefaultSecureProtocols 开过）。Cloudflare 会把
+        // TLS 1.0 的客户端直接 **403** 掉 —— 现象就是"同一个 chartdl.exe，
+        // Win10 下得动，Win7 上整批 403"（2026-12-05 用户实测）。
+        //
+        // WINHTTP_OPTION_SECURE_PROTOCOLS 是**逐会话**的，不需要改注册表，也不
+        // 受系统那条"默认安全协议"策略影响，是我们在进程内唯一能自己修的开关。
+        // 从"最全"往下试：老系统不认识某个位时整次调用会失败（不是忽略该位），
+        // 所以要逐档退。日志一行，下次拿到 Win7 的 log 就能确认它到底开到哪一档。
+        constexpr unsigned long kOptSecureProtocols = 84; // WINHTTP_OPTION_SECURE_PROTOCOLS
+        constexpr unsigned long kTls10 = 0x00000080;
+        constexpr unsigned long kTls11 = 0x00000200;
+        constexpr unsigned long kTls12 = 0x00000800;
+        if (a.setOption != nullptr) {
+            const unsigned long wanted[] = {kTls10 | kTls11 | kTls12, kTls12};
+            unsigned long chosen = 0;
+            bool applied = false;
+            for (const unsigned long bits : wanted) {
+                unsigned long value = bits;
+                if (a.setOption(cached.session, kOptSecureProtocols, &value, sizeof(value)) != 0) {
+                    chosen = bits;
+                    applied = true;
+                    break;
+                }
+            }
+            static std::atomic<bool> tlsReported{false};
+            char report[160] = {0};
+            if (applied) {
+                std::snprintf(report, sizeof(report),
+                    "[http] tls protocols 0x%03lX%s", chosen,
+                    (chosen & kTls12) != 0 ? "" : " (no TLS1.2 - old Windows?)");
+            } else {
+                std::snprintf(report, sizeof(report),
+                    "[http] tls protocols: could not enable TLS1.2 "
+                    "(Windows too old? needs KB3140245 on Win7)");
+            }
+            if (!tlsReported.exchange(true)) {
+                note(report);
+            }
+        }
         // Speed: the asset hosts sit behind Cloudflare, which speaks HTTP/2.
         // Multiplexing every request of a chart pack over one connection removes
         // the per-file round trips that dominated the wall clock. Decompression
@@ -245,12 +311,20 @@ bool get(const std::string& url, const std::function<bool(const char*, size_t, l
         cached.connection = a.connect(cached.session, host.c_str(), port, 0);
         cached.host = host;
         cached.port = port;
+        if (cached.connection == nullptr) {
+            error = describeWinHttp(GetLastError());
+            return false;
+        }
     }
     void* connection = cached.connection;
     void* request = nullptr;
     if (connection != nullptr) {
         request = a.openRequest(connection, L"GET", object.c_str(), nullptr, nullptr, nullptr,
             secure ? kSecure : 0);
+        if (request == nullptr) {
+            error = describeWinHttp(GetLastError());
+            return false;
+        }
     }
     bool ok = false;
     if (request != nullptr && a.sendRequest(request, nullptr, 0, nullptr, 0, 0, 0) != 0
@@ -299,7 +373,9 @@ bool get(const std::string& url, const std::function<bool(const char*, size_t, l
             }
         }
     } else if (error.empty()) {
-        error = "request failed";
+        // sendRequest / receiveResponse 失败：这一个是 TLS 握手失败最常见的落点
+        // （Win7 没开 TLS1.2 时就是 12175），必须把码带出来。
+        error = describeWinHttp(GetLastError());
     }
     if (request != nullptr) {
         a.closeHandle(request);
@@ -1189,12 +1265,22 @@ void worker()
                     error);
                 // An HTTP status is a final answer (404 = this song has no such
                 // file), not a dead socket - do not retry it.
+                if (!ok) {
+                    // 一行一个失败：URL + 原始错误。没有这一行时，"Win7 上整批
+                    // 403" 到底是镜像给的还是 TLS 谈不下来根本分不清（403 是
+                    // 换源兜底那条 URL 报的也很常见）。
+                    note("[http] " + targetUrl + " -> " + error);
+                }
                 if (!ok && error.rfind("HTTP ", 0) == 0) {
                     break;
                 }
             }
         };
         fetch();
+        // 第一次的错误先记下来：换源之后 error 会被覆盖，而"主地址为什么失败"
+        // 才是排查的关键（2026-12-05：Win7 上主地址因 TLS 失败，日志只剩兜底那条
+        // 老 unipjsk 地址的 403，看起来就像"换了源还是 403"）。
+        const std::string primaryError = error;
         // 服务器给了 HTTP 状态就说明这个 URL 是死路，别重试，换 job 里那条备用
         // URL：404 = 这个镜像没有那个容器（2D MV 2026-12-03 从 .usm 换成 .mp4），
         // 403 = 这个目录不再公开（unipjsk 的 music_score，2026-12-04 起）。
@@ -1231,7 +1317,11 @@ void worker()
                 gJobs[index].state = JobState::Done;
             } else {
                 gJobs[index].state = JobState::Failed;
-                gJobs[index].note = error.empty() ? "download failed" : error;
+                std::string reason = error.empty() ? std::string("download failed") : error;
+                if (!primaryError.empty() && !fallbackUrl.empty() && primaryError != error) {
+                    reason += "；另一个地址：" + primaryError;
+                }
+                gJobs[index].note = reason;
             }
         }
         if (ok && !gCancel.load()) {
@@ -1326,6 +1416,10 @@ void printUsage()
         "              [--vocals all|0,1,2]      indexes into the song's version list\n"
         "              [--out <dir>]             default: charts next to the exe\n"
         "              [--no-jacket] [--no-sidecar] [--mv] [--force]\n"
+        "  chartdl.exe --net-test [<songId>]    try one score / jacket / BGM / MV\n"
+        "                                      download and print what happened\n"
+        "                                      (this is the Win7 '403 everywhere'\n"
+        "                                      check - see README FAQ)\n"
         "  chartdl.exe --screenshot <png> [--screenshot-time <sec>]\n"
         "              [--dpi <96|120|144|192>]   force the layout scale (default:\n"
         "                                          the system DPI)\n"
@@ -1337,9 +1431,69 @@ void printUsage()
         "                                          confirmation box (deletes for real,\n"
         "                                          so point --out at a scratch dir)\n"
         "\n"
-        "Source: assets.unipjsk.com for the Japanese songs; the CN-only ones\n"
-        "        (id 11001+, e.g. Hype Dive) come from the sekai-cn-assets bucket\n"
-        "        at storage.sekai.best - see the URL helpers for the layout.\n");
+        "Source: scores from storage.sekai.best (sekai-jp-assets / sekai-cn-assets);\n"
+        "        BGM + jackets from assets.unipjsk.com; 2D MV from\n"
+        "        storage.exmeaning.com - see the URL helpers for the layout.\n");
+}
+
+// `--net-test [<songId>]`：把谱面 / 曲绘 / BGM / MV 各试一遍，逐条打 URL + 结果。
+//
+// 存在的理由只有一个：**"同一个 exe，Win10 能下、Win7 全 403"** 这种问题没法靠
+// 猜。这里把 TLS 协商结果（[http] tls protocols）和每条请求的原始错误（HTTP 状态
+// 或 winhttp 错误码）一次打全，用户拷一行日志就能定位是 TLS、代理还是镜像本身。
+int runNetTest(int songId)
+{
+    std::printf("[net] chartdl network self-test\n");
+    const auto found = std::find_if(gSongs.begin(), gSongs.end(),
+        [&](const Song& song) { return song.id == songId; });
+    if (found == gSongs.end()) {
+        std::printf("[net] unknown song id %d\n", songId);
+        return 2;
+    }
+    const Song& song = *found;
+    std::printf("[net] song %s (%d, %d vocal version(s))\n", id4(song.id).c_str(), song.id,
+        static_cast<int>(song.vocals.size()));
+
+    std::vector<std::string> urls;
+    urls.push_back(chartUrl(song, "master"));
+    urls.push_back(jacketUrl(song));
+    if (!song.vocals.empty()) {
+        urls.push_back(audioUrl(song.vocals.front(), song.id));
+    }
+    if (song.mvOriginal) {
+        urls.push_back(mvUrl(song, false, ".mp4"));
+    }
+
+    int failed = 0;
+    for (const std::string& url : urls) {
+        std::string error;
+        std::size_t bytes = 0;
+        const bool ok = http::get(url,
+            [&](const char* data, size_t len, long long, long long) {
+                (void)data;
+                bytes += len;
+                return true;
+            },
+            error);
+        if (ok) {
+            std::printf("[net] OK   %8zu B  %s\n", bytes, url.c_str());
+        } else {
+            ++failed;
+            std::printf("[net] FAIL          %s\n[net]      -> %s\n", url.c_str(), error.c_str());
+        }
+        std::fflush(stdout);
+    }
+    std::printf("[net] %d ok, %d failed\n", static_cast<int>(urls.size()) - failed, failed);
+    if (failed != 0) {
+        std::printf("[net] 提示：\n"
+                    "        403 且 TLS 那行没有 1.2  -> Win7 装 KB3140245（或打开\n"
+                    "                                    DefaultSecureProtocols）后重启\n"
+                    "        403 但 TLS 正常          -> 多半是系统代理在挡，\n"
+                    "                                    试试 netsh winhttp reset proxy\n"
+                    "        winhttp 12175 / 12157    -> TLS 握手被拒（同上第一条）\n");
+    }
+    std::fflush(stdout);
+    return failed == 0 ? 0 : 1;
 }
 
 int runJobQueue(std::string& error)
@@ -3732,6 +3886,9 @@ int main(int argc, char** argv)
     std::string diffArg = "all";
     std::string vocalArg = "all";
     bool wantList = false;
+    // --net-test [<songId>]: 网络自检（TLS / 代理 / 镜像），见 runNetTest()。
+    bool netTest = false;
+    int netTestSong = 0;
     std::string screenshotPath;
     double screenshotTime = 1.0;
     bool openSettingsAtStart = false;
@@ -3827,6 +3984,13 @@ int main(int argc, char** argv)
                     ++i;
                 }
             }
+        } else if (arg == "--net-test") {
+            // 网络自检：只发四个请求（谱面 / 曲绘 / BGM / MV），逐条打结果。
+            // 有可选歌 id（默认 138 = KING，五档都有）。
+            netTest = true;
+            if (i + 1 < argc && argv[i + 1][0] != '-') {
+                netTestSong = std::atoi(argv[++i]);
+            }
         } else if (arg == "--help" || arg == "-h") {
             printUsage();
             return 0;
@@ -3834,6 +3998,9 @@ int main(int argc, char** argv)
     }
 
     loadData();
+    if (netTest) {
+        return runNetTest(netTestSong > 0 ? netTestSong : 138);
+    }
     if (!gDataError.empty()) {
         std::fprintf(stderr, "[data] %s\n", gDataError.c_str());
     }

@@ -9,7 +9,7 @@
 > 都是 sprite，源码里没有对应字符串）、以及数据表内容（`musics.json` 歌名、
 > `music-aliases.json` 别名、`assets/story/scripts/*.json` 剧情台词）。
 >
-> 共 **655** 条，分 **87** 个区块。行号会随代码漂移，区块标题比行号可靠。
+> 共 **664** 条，分 **87** 个区块。行号会随代码漂移，区块标题比行号可靠。
 >
 > ⚠️ 两块**不要翻译**：
 > 1. `platform/ChartDlGuide.cpp` 的「全部完成 / 完成，失败 / 下载完成 / 已经下载完整」——
@@ -156,7 +156,7 @@
 
 | 文件:行 | 原文 |
 |---|---|
-| `main.cpp:5363` | 实测 %.0f fps · %d Hz 关垂直同步 |
+| `main.cpp:5363` | 当前 %.0f fps |
 | `main.cpp:5368` | 窗口 |
 | `main.cpp:5370` | 分辨率 |
 | `main.cpp:5375` | 自定义… |
@@ -246,7 +246,7 @@
 | `main.cpp:6356` | 无 |
 | `main.cpp:6367` | 选择图片… |
 | `main.cpp:6374` | 清除头像 |
-| `main.cpp:6379` | PNG / JPG / BMP，建议使用正方形图片。多人演出时会显示。 |
+| `main.cpp:6379` | 支持 PNG/JPG/BMP，建议使用正方形图片。 |
 | `main.cpp:6395` | 版本 1.0.0.9 · 许可 AGPL-3.0-only |
 | `main.cpp:6401` | 策划 / 开发　xxt8582753（BSOD-MEMZ） |
 | `main.cpp:6403` | 测试　Shitakara4banme |
@@ -459,148 +459,162 @@
 | `platform/ChartDlGuide.cpp:255` | 已经下载完整 |
 | `platform/ChartDlGuide.cpp:255` | 下载完成 |
 
+### 下载器 · 窗口标题
+
+| 文件:行 | 原文 |
+|---|---|
+| `downloader/chartdl.cpp:2186` | 个文件（ |
+| `downloader/chartdl.cpp:2189` | ，失败 |
+| `downloader/chartdl.cpp:2189` | 个（可能被占用） |
+
 ### 下载器 · 详情面板
 
 | 文件:行 | 原文 |
 |---|---|
-| `downloader/chartdl.cpp:3206` | 剩余 |
-| `downloader/chartdl.cpp:3209` | 下载中 |
-| `downloader/chartdl.cpp:3210` | 个文件 |
-| `downloader/chartdl.cpp:3216` | 全部完成 |
-| `downloader/chartdl.cpp:3216` | 完成，失败 |
-| `downloader/chartdl.cpp:3216` | 个 |
-| `downloader/chartdl.cpp:3237` | 成功 %zu，跳过 %zu，失败 %zu |
-| `downloader/chartdl.cpp:3241` | 下载完成 |
-| `downloader/chartdl.cpp:3241` | 下载完成（有失败） |
+| `downloader/chartdl.cpp:3230` | 这首歌已经下载完整了 |
+| `downloader/chartdl.cpp:3270` | 这一行不是可下载的文件 |
+| `downloader/chartdl.cpp:3275` | 这一项已经在输出目录里了 |
+| `downloader/chartdl.cpp:3280` | 这首歌没有这一档 |
 
-### 下载器 · 设置页 / 致谢
+### 下载器 · 窗口标题
 
 | 文件:行 | 原文 |
 |---|---|
-| `downloader/chartdl.cpp:2297` | CppSekai 谱面下载器 |
+| `downloader/chartdl.cpp:3519` | 已下载 |
 
 ### 下载器 · 主窗口控件
 
 | 文件:行 | 原文 |
 |---|---|
-| `downloader/chartdl.cpp:2375` | 关闭窗口时 |
-| `downloader/chartdl.cpp:2376` | 退出程序 |
-| `downloader/chartdl.cpp:2378` | 隐藏到托盘 |
-| `downloader/chartdl.cpp:2380` | 下载与提醒 |
-| `downloader/chartdl.cpp:2381` | 下载完成后弹出气泡提醒 |
-| `downloader/chartdl.cpp:2383` | 最小化时收进托盘 |
-| `downloader/chartdl.cpp:2385` | 并发连接数 |
-| `downloader/chartdl.cpp:2402` | 数据来源与致谢 |
-| `downloader/chartdl.cpp:2403` | 谱面：sekai.best（storage.sekai.best，日服 / 国服两套镜像） |
-| `downloader/chartdl.cpp:2404` | BGM / 曲绘：unipjsk（assets.unipjsk.com） |
-| `downloader/chartdl.cpp:2405` | 2D MV（.mp4 / .usm）：exmeaning（storage.exmeaning.com） |
-| `downloader/chartdl.cpp:2406` | 感谢以上镜像站，以及 sekai-world 的 master 镜像。 |
-| `downloader/chartdl.cpp:2408` | 确定 |
-| `downloader/chartdl.cpp:2409` | 取消 |
-| `downloader/chartdl.cpp:2509` | 下载器设置 |
-| `downloader/chartdl.cpp:2537` | 输出目录 |
-| `downloader/chartdl.cpp:2539` | 浏览… |
-| `downloader/chartdl.cpp:2540` | 打开目录 |
-| `downloader/chartdl.cpp:2542` | 搜索 |
-| `downloader/chartdl.cpp:2544` | 下载勾选的歌曲 |
-| `downloader/chartdl.cpp:2545` | 全选 / 全不选 |
-| `downloader/chartdl.cpp:2546` | 取消 |
-| `downloader/chartdl.cpp:2549` | 删除文件 |
-| `downloader/chartdl.cpp:2557` | 无MV |
-| `downloader/chartdl.cpp:2558` | 原曲MV |
-| `downloader/chartdl.cpp:2560` | 全部MV |
-| `downloader/chartdl.cpp:2562` | 设置… |
+| `downloader/chartdl.cpp:2452` | CppSekai 谱面下载器 |
+| `downloader/chartdl.cpp:2530` | 关闭窗口时 |
+| `downloader/chartdl.cpp:2531` | 退出程序 |
+| `downloader/chartdl.cpp:2533` | 隐藏到托盘 |
+| `downloader/chartdl.cpp:2535` | 下载与提醒 |
+| `downloader/chartdl.cpp:2536` | 下载完成后弹出气泡提醒 |
+| `downloader/chartdl.cpp:2538` | 最小化时收进托盘 |
+| `downloader/chartdl.cpp:2540` | 并发连接数 |
+| `downloader/chartdl.cpp:2557` | 数据来源与致谢 |
+| `downloader/chartdl.cpp:2558` | 谱面：sekai.best（storage.sekai.best） |
+| `downloader/chartdl.cpp:2559` | BGM/曲绘：unipjsk（assets.unipjsk.com） |
+| `downloader/chartdl.cpp:2560` | 2D MV：exmeaning（storage.exmeaning.com） |
+| `downloader/chartdl.cpp:2561` | 感谢以上镜像站，以及 sekai-world 的 master 镜像。 |
+| `downloader/chartdl.cpp:2563` | 确定 |
+| `downloader/chartdl.cpp:2564` | 取消 |
 
 ### 下载器 · 托盘 / 气泡
 
 | 文件:行 | 原文 |
 |---|---|
-| `downloader/chartdl.cpp:2645` | 就绪 |
+| `downloader/chartdl.cpp:2664` | 下载器设置 |
+| `downloader/chartdl.cpp:2692` | 输出目录 |
+| `downloader/chartdl.cpp:2694` | 浏览… |
+| `downloader/chartdl.cpp:2695` | 打开目录 |
+| `downloader/chartdl.cpp:2697` | 搜索 |
+| `downloader/chartdl.cpp:2699` | 下载勾选的歌曲 |
+| `downloader/chartdl.cpp:2700` | 全选 / 全不选 |
 
 ### 下载器 · 删除确认 / 提示
 
 | 文件:行 | 原文 |
 |---|---|
-| `downloader/chartdl.cpp:2761` | CppSekai 谱面下载器仍在运行 |
-| `downloader/chartdl.cpp:2762` | 双击托盘图标可恢复窗口。 |
-| `downloader/chartdl.cpp:2776` | 选择谱面输出目录 |
+| `downloader/chartdl.cpp:2751` | （在左边选一首歌） |
+| `downloader/chartdl.cpp:2765` | 内容 |
+| `downloader/chartdl.cpp:2769` | 文件 |
+| `downloader/chartdl.cpp:2778` | 别名 |
+| `downloader/chartdl.cpp:2791` | 别名 |
+| `downloader/chartdl.cpp:2800` | 就绪 |
 
-### 下载器 · 下载队列状态
+### 下载器 · 已下载完整
 
 | 文件:行 | 原文 |
 |---|---|
-| `downloader/chartdl.cpp:2842` | 删除《 |
-| `downloader/chartdl.cpp:2843` | 》在本地已下载的文件？\n\n |
-| `downloader/chartdl.cpp:2844` | 谱面 / 音频 / 曲绘 / 2D MV / 元数据等将被永久删除。\n |
-| `downloader/chartdl.cpp:2845` | 目录： |
-| `downloader/chartdl.cpp:2846` | CppSekai 谱面下载器 |
-| `downloader/chartdl.cpp:2848` | 已取消删除 |
+| `downloader/chartdl.cpp:2931` | 选择谱面输出目录 |
 
 ### 下载器 · 详情面板
 
 | 文件:行 | 原文 |
 |---|---|
-| `downloader/chartdl.cpp:3326` | （在左边选一首歌） |
-| `downloader/chartdl.cpp:3356` | （没有这一档） |
-| `downloader/chartdl.cpp:3365` | ✓已下载 |
-| `downloader/chartdl.cpp:3380` | 曲绘   ✓已下载 |
-| `downloader/chartdl.cpp:3380` | 曲绘 |
-| `downloader/chartdl.cpp:3391` | 元数据   ✓已下载 |
-| `downloader/chartdl.cpp:3391` | 元数据 |
+| `downloader/chartdl.cpp:3356` | 剩余 |
+| `downloader/chartdl.cpp:3359` | 下载中 |
+| `downloader/chartdl.cpp:3360` | 个文件 |
+| `downloader/chartdl.cpp:3366` | 全部完成 |
+| `downloader/chartdl.cpp:3366` | 完成，失败 |
+| `downloader/chartdl.cpp:3366` | 个 |
+| `downloader/chartdl.cpp:3387` | 成功 %zu，跳过 %zu，失败 %zu |
+| `downloader/chartdl.cpp:3391` | 下载完成 |
+| `downloader/chartdl.cpp:3391` | 下载完成（有失败） |
 
 ### 其他（未归类，需人工确认）
 
 | 文件:行 | 原文 |
 |---|---|
-| `downloader/chartdl.cpp:1302` | 不到 1 秒 |
-| `downloader/chartdl.cpp:1307` | %d 分 %d 秒 |
-| `downloader/chartdl.cpp:1309` | %d 秒 |
-| `downloader/chartdl.cpp:1336` | [--delete-selected]       press 删除文件 on that row, with no\n |
-| `downloader/chartdl.cpp:1605` | 曲名 |
-| `downloader/chartdl.cpp:1605` | 演唱版本 |
-| `downloader/chartdl.cpp:1605` | 读音 |
-| `downloader/chartdl.cpp:1608` | 状态 |
-| `downloader/chartdl.cpp:1846` | 版本 |
-| `downloader/chartdl.cpp:1854` | 已下载 |
-| `downloader/chartdl.cpp:1856` | 缺 MV |
-| `downloader/chartdl.cpp:1858` | 部分 |
-| `downloader/chartdl.cpp:2032` | 个文件（ |
-| `downloader/chartdl.cpp:2035` | 个（可能被占用） |
-| `downloader/chartdl.cpp:2035` | ，失败 |
-| `downloader/chartdl.cpp:2584` | 下载内容 |
-| `downloader/chartdl.cpp:2596` | （在左边选一首歌） |
-| `downloader/chartdl.cpp:2610` | 内容 |
-| `downloader/chartdl.cpp:2614` | 文件 |
-| `downloader/chartdl.cpp:2623` | 别名 |
-| `downloader/chartdl.cpp:2636` | 别名 |
-| `downloader/chartdl.cpp:2730` | 显示主窗口 |
-| `downloader/chartdl.cpp:2732` | 退出 |
-| `downloader/chartdl.cpp:2829` | 正在取消… |
-| `downloader/chartdl.cpp:2951` | 没有勾选任何歌曲。 |
-| `downloader/chartdl.cpp:2953` | 勾选的歌曲里没有要下载的内容 ——\n |
-| `downloader/chartdl.cpp:2954` | 右侧「下载内容」一个勾都没有，MV 也是「无MV」。 |
-| `downloader/chartdl.cpp:2956` | 所有歌曲已下载完成。 |
-| `downloader/chartdl.cpp:2958` | CppSekai 谱面下载器 |
-| `downloader/chartdl.cpp:2966` | 开始下载… |
-| `downloader/chartdl.cpp:2967` | 首歌曲，共 |
-| `downloader/chartdl.cpp:2968` | 个文件 === |
-| `downloader/chartdl.cpp:2970` | 首已下载完整，已跳过 |
-| `downloader/chartdl.cpp:2973` | 首没有勾任何内容，已跳过 |
-| `downloader/chartdl.cpp:2989` | 要下载 MV 吗？\n\n |
-| `downloader/chartdl.cpp:2990` | MV 单独一首就有 10~40 MB（是谱面 + BGM 的 2~4 倍）， |
-| `downloader/chartdl.cpp:2991` | 整个曲库只有 358 首带 MV，而且下载速度明显更慢 —— |
-| `downloader/chartdl.cpp:2992` | 整批下完可能要几十分钟到几个小时。\n\n |
-| `downloader/chartdl.cpp:2993` | 选「是」继续，选「否」退回无MV。 |
-| `downloader/chartdl.cpp:2994` | CppSekai 谱面下载器 |
-| `downloader/chartdl.cpp:2999` | 已保持无MV |
-| `downloader/chartdl.cpp:3080` | 这首歌已经下载完整了 |
-| `downloader/chartdl.cpp:3120` | 这一行不是可下载的文件 |
-| `downloader/chartdl.cpp:3125` | 这一项已经在输出目录里了 |
-| `downloader/chartdl.cpp:3130` | 这首歌没有这一档 |
-| `downloader/chartdl.cpp:3403` | （这首歌没有演唱版本数据） |
-| `downloader/chartdl.cpp:3418` | ♪ |
-| `downloader/chartdl.cpp:3424` | ✓已下载 |
-| `downloader/chartdl.cpp:3582` | CppSekai 谱面下载器 |
+| `downloader/chartdl.cpp:170` | （超时） |
+| `downloader/chartdl.cpp:171` | （域名解析失败） |
+| `downloader/chartdl.cpp:172` | （请求被取消） |
+| `downloader/chartdl.cpp:173` | （连不上服务器：网络 / 防火墙 / 代理） |
+| `downloader/chartdl.cpp:174` | （证书不受信任） |
+| `downloader/chartdl.cpp:175` | （证书吊销信息不可用） |
+| `downloader/chartdl.cpp:176` | （安全通道错误：TLS 版本 / 加密套件被拒） |
+| `downloader/chartdl.cpp:177` | （TLS 握手失败：老系统没开 TLS1.2（Win7 要 KB3140245）， |
+| `downloader/chartdl.cpp:178` | 或代理在做中间人） |
+| `downloader/chartdl.cpp:1322` | ；另一个地址： |
+| `downloader/chartdl.cpp:1392` | 不到 1 秒 |
+| `downloader/chartdl.cpp:1397` | %d 分 %d 秒 |
+| `downloader/chartdl.cpp:1399` | %d 秒 |
+| `downloader/chartdl.cpp:1430` | [--delete-selected]       press 删除文件 on that row, with no\n |
+| `downloader/chartdl.cpp:1492` | 试试 netsh winhttp reset proxy\n |
+| `downloader/chartdl.cpp:1493` | winhttp 12175 / 12157    -> TLS 握手被拒（同上第一条）\n |
+| `downloader/chartdl.cpp:1759` | 曲名 |
+| `downloader/chartdl.cpp:1759` | 演唱版本 |
+| `downloader/chartdl.cpp:1759` | 读音 |
+| `downloader/chartdl.cpp:1762` | 状态 |
+| `downloader/chartdl.cpp:2000` | 版本 |
+| `downloader/chartdl.cpp:2008` | 已下载 |
+| `downloader/chartdl.cpp:2010` | 缺 MV |
+| `downloader/chartdl.cpp:2012` | 部分 |
+| `downloader/chartdl.cpp:2701` | 取消 |
+| `downloader/chartdl.cpp:2704` | 删除文件 |
+| `downloader/chartdl.cpp:2712` | 无MV |
+| `downloader/chartdl.cpp:2713` | 原曲MV |
+| `downloader/chartdl.cpp:2715` | 全部MV |
+| `downloader/chartdl.cpp:2717` | 设置… |
+| `downloader/chartdl.cpp:2739` | 下载内容 |
+| `downloader/chartdl.cpp:2885` | 显示主窗口 |
+| `downloader/chartdl.cpp:2887` | 退出 |
+| `downloader/chartdl.cpp:2916` | CppSekai 谱面下载器仍在运行 |
+| `downloader/chartdl.cpp:2917` | 双击托盘图标可恢复窗口。 |
+| `downloader/chartdl.cpp:2985` | 正在取消… |
+| `downloader/chartdl.cpp:2998` | 删除《 |
+| `downloader/chartdl.cpp:2999` | 》在本地已下载的文件？\n\n |
+| `downloader/chartdl.cpp:3000` | 谱面 / 音频 / 曲绘 / 2D MV / 元数据等将被永久删除。\n |
+| `downloader/chartdl.cpp:3001` | 目录： |
+| `downloader/chartdl.cpp:3002` | CppSekai 谱面下载器 |
+| `downloader/chartdl.cpp:3004` | 已取消删除 |
+| `downloader/chartdl.cpp:3107` | 没有勾选任何歌曲。 |
+| `downloader/chartdl.cpp:3109` | 勾选的歌曲里没有要下载的内容 ——\n |
+| `downloader/chartdl.cpp:3110` | 右侧「下载内容」一个勾都没有，MV 也是「无MV」。 |
+| `downloader/chartdl.cpp:3112` | 所有歌曲已下载完成。 |
+| `downloader/chartdl.cpp:3114` | CppSekai 谱面下载器 |
+| `downloader/chartdl.cpp:3122` | 开始下载… |
+| `downloader/chartdl.cpp:3123` | 首歌曲，共 |
+| `downloader/chartdl.cpp:3124` | 个文件 === |
+| `downloader/chartdl.cpp:3126` | 首已下载完整，已跳过 |
+| `downloader/chartdl.cpp:3129` | 首没有勾任何内容，已跳过 |
+| `downloader/chartdl.cpp:3141` | 要下载 MV 吗？\n\n |
+| `downloader/chartdl.cpp:3142` | MV 下载链路的连接并不稳定且速度极慢，根据用户报告，下载单个 MV 都有可能花费数十分钟时间！ |
+| `downloader/chartdl.cpp:3143` | CppSekai 谱面下载器 |
+| `downloader/chartdl.cpp:3148` | 已保持无MV |
+| `downloader/chartdl.cpp:3480` | （在左边选一首歌） |
+| `downloader/chartdl.cpp:3510` | （没有这一档） |
+| `downloader/chartdl.cpp:3534` | 曲绘 |
+| `downloader/chartdl.cpp:3534` | 曲绘   已下载 |
+| `downloader/chartdl.cpp:3545` | 元数据 |
+| `downloader/chartdl.cpp:3545` | 元数据   已下载 |
+| `downloader/chartdl.cpp:3557` | （这首歌没有演唱版本数据） |
+| `downloader/chartdl.cpp:3572` | ♪ |
+| `downloader/chartdl.cpp:3578` | 已下载 |
+| `downloader/chartdl.cpp:3736` | CppSekai 谱面下载器 |
 | `game/Result.cpp:1316` | 歌曲等级 |
 | `game/Result.cpp:1401` | 得分 |
 | `game/Result.cpp:1407` | 新纪录! |
@@ -771,7 +785,7 @@
 | `main.cpp:4640` | 头像保存失败，请选择另一张图片。 |
 | `main.cpp:5303` | 界面与渲染 |
 | `main.cpp:5308` | 界面缩放 |
-| `main.cpp:5323` | 选曲页最高 100%（固定两栏版式） |
+| `main.cpp:5323` | 选曲和演出时仅能设置最高 100% 缩放 |
 | `main.cpp:5326` | 渲染模式 |
 | `main.cpp:5332` | 固定分辨率 |
 | `main.cpp:5332` | 跟随窗口分辨率 |

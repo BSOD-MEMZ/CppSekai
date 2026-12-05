@@ -118,6 +118,7 @@ fi
 # Documents + the asset fetcher (only useful in the lean build).
 cp -f README.md SETUP.md COPYRIGHT.md CREDITS.md LICENSE setup.sh "$OUT/"
 
+
 # Keep the (empty) charts folder in the archive.
 cat > "$OUT/charts/放谱面到这里.txt" <<'EOF'
 这个文件夹就是游戏的谱面目录。
@@ -145,12 +146,69 @@ echo "[package] ${OUT}"
 du -sh "$OUT"
 ls -1 "$OUT"
 
-# Zip (PowerShell is always there on Windows; `zip` usually is not).
-if command -v zip >/dev/null 2>&1; then
-    (cd "$DIST" && rm -f "${NAME}.zip" && zip -qr "${NAME}.zip" "${NAME}")
+# ---------------------------------------------------------------------------
+# Release gate: 打进去的东西不能还指着死掉的资源地址。
+#
+# 2026-12-05 用户报「现在的版本打包 dist 出来还是 403」：`chartdl.exe` 早就换到
+# Sekai Viewer 的镜像了，但**同一个发布包里**的 `setup.sh --charts` 还指着
+# `assets.unipjsk.com/startapp/music/music_score/...` —— 那个目录 2026-12-04 起
+# 整目录 403（同一台机器上的曲绘 / mp3 仍是 200）。用户按 SETUP.md 跑一遍
+# --charts，拿到的就是一条条 403，和下载器没关系。
+#
+# 所以这道闸门查两件事，任何一条不过就不出包：
+#   1. 随包的**文本文件**里没有那条死路径（chartdl.exe 里那一条是**故意的兜底**，
+#      二进制不查）；
+#   2. chartdl.exe 里确实带着新镜像的地址 —— 抓到"忘了重新构建、把旧 exe 打包了"。
+# 想强行发就设 CPSEKAI_SKIP_URL_CHECK=1（和 CPU 闸门同一个路数）。
+# ---------------------------------------------------------------------------
+if [ -n "$CPSEKAI_SKIP_URL_CHECK" ]; then
+    echo "[package] CPSEKAI_SKIP_URL_CHECK 已设置，跳过资源地址闸门（自己心里有数就行）"
 else
+    DEAD_SCORE_URL='assets\.unipjsk\.com/startapp/music/music_score'
+    dead_hits=""
+    for f in "$OUT"/setup.sh "$OUT"/*.md "$OUT"/charts/*.txt; do
+        [ -f "$f" ] || continue
+        if grep -q "$DEAD_SCORE_URL" "$f" 2>/dev/null; then
+            dead_hits="${dead_hits}  ${f}"$'\n'
+        fi
+    done
+    if [ -n "$dead_hits" ]; then
+        echo "[package] ✗ 这些随包文件还指着已经 403 的谱面地址（unipjsk 的 music_score 目录）：" >&2
+        printf '%s' "$dead_hits" >&2
+        echo "[package]   谱面现在在 https://storage.sekai.best/sekai-{jp,cn}-assets/music/music_score/<id4>_01/<难度>.txt" >&2
+        echo "[package]   改完再打包；确认要发：CPSEKAI_SKIP_URL_CHECK=1 bash package.sh" >&2
+        exit 1
+    fi
+    if ! grep -q 'storage\.sekai\.best/sekai-jp-assets' "$OUT/chartdl.exe" 2>/dev/null; then
+        echo "[package] ✗ chartdl.exe 里没有 Sekai Viewer 的镜像地址 —— 这是换源前的旧二进制，" >&2
+        echo "[package]   下谱面会整批 403。先 bash build.sh（package.sh 本来就会跑），别用旧 exe。" >&2
+        echo "[package]   确认要发：CPSEKAI_SKIP_URL_CHECK=1 bash package.sh" >&2
+        exit 1
+    fi
+    echo "[package] 资源地址闸门通过（setup.sh / 文档无死链，chartdl 指向 sekai.best）"
+fi
+
+# Zip (PowerShell is always there on Windows; `zip` usually is not).
+#
+# `Compress-Archive` 在有些机器上根本加载不了它的模块（PowerShell 报
+# "The 'Compress-Archive' command was found in the module
+# 'Microsoft.PowerShell.Archive', but the module could not be loaded"），
+# 于是包做完了却没有 zip —— 2026-12-05 实际撞到过。System.IO.Compression 是
+# .NET 框架自带的，不依赖任何 PS 模块，所以这里直接用它；`zip` 命令有就用
+# `zip`（能保留 unix 权限位，虽然 Windows 上无所谓）。
+rm -f "${DIST}/${NAME}.zip"
+if command -v zip >/dev/null 2>&1; then
+    (cd "$DIST" && zip -qr "${NAME}.zip" "${NAME}")
+else
+    # includeBaseDirectory = $true：压缩包根目录要是 `CppSekai-<ver>/`，
+    # 和 `zip -qr <name>.zip <name>` 的老行为一致（少了它，解压出来所有文件
+    # 直接铺在当前目录里，和原有的发布包结构不一样）。
     powershell -NoProfile -Command \
-        "Compress-Archive -Path '${OUT}' -DestinationPath '${DIST}/${NAME}.zip' -Force"
+        "Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::CreateFromDirectory('${OUT}', '${DIST}/${NAME}.zip', [System.IO.Compression.CompressionLevel]::Optimal, \$true)"
+fi
+if [ ! -f "${DIST}/${NAME}.zip" ]; then
+    echo "[package] ✗ zip 没有生成：${DIST}/${NAME}.zip（目录本身是好的，手动压一下也行）" >&2
+    exit 1
 fi
 echo
 echo "[package] ${DIST}/${NAME}.zip"

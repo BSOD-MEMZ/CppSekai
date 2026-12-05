@@ -86,6 +86,16 @@ A：目前仅仅是一个谱面播放器。
 **Q：Windows 7 能跑吗？**
 A：能（SP1 起），但要自己装一次 **UCRT / VC++ 2015-2022 运行库**；Win10+ 开箱即用。媒体浮层（SMTC）与任务栏进度条只有 Win10+ 才有。
 
+**Q：Win7 上 `chartdl.exe` 下载全部失败 / 报 403，同一份在 Win10 上却正常？**
+A：`chartdl.log` 里看两行：`[http] tls protocols 0x...` 和 `[http] <url> -> ...`。
+
+- 第一行**没有 TLS1.2**（写着 `no TLS1.2 - old Windows?` 或 `could not enable TLS1.2`）：
+  镜像站现在要求 TLS 1.2，Win7 的 WinHTTP 默认只谈 TLS 1.0/1.1。装
+  **KB3140245**（或运行微软那个 "Easy Fix" 打开 `DefaultSecureProtocols`）后重启即可。
+- 第二行如果是 `HTTP 403`：那是服务器回的，多半是系统代理在挡（WinHTTP 会走系统代理）；
+  关掉代理或 `netsh winhttp reset proxy` 再试。
+- 如果是 `winhttp 12175` / `12157`：TLS 握手被拒，同上一条（KB3140245）。
+
 **Q：双击没反应 / 报缺 DLL？**
 A：`SDL2.dll` 必须和 exe 放同一目录。日志写在**当前工作目录**的 `cppsekai.log`，先看它最后几行。
 
