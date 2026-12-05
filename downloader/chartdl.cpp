@@ -2401,8 +2401,8 @@ namespace
                         group3Y + dp(24) + row * creditRowH, width - dp(28), dp(20));
                 };
                 create(L"BUTTON", L"数据来源与致谢", BS_GROUPBOX, -1, left, group3Y, width, group3H);
-                credit(0, L"谱面：sekai.best（storage.sekai.best，日服 / 国服两套镜像）");
-                credit(1, L"BGM / 曲绘：unipjsk（assets.unipjsk.com）");
+                credit(0, L"谱面：sekai.best（storage.sekai.best）");
+                credit(1, L"BGM/曲绘：unipjsk（assets.unipjsk.com）");
                 credit(2, L"2D MV：exmeaning（storage.exmeaning.com）");
                 credit(3, L"感谢以上镜像站，以及 sekai-world 的 master 镜像。");
 
@@ -2981,18 +2981,11 @@ namespace
                     return 0;
                 }
                 if (id == kIdMv && HIWORD(wParam) == CBN_SELCHANGE) {
-                    // 从「无MV」切到任何带 MV 的选项：**先提醒一句**。
-                    // 2D MV 单首 10~40 MB（358 首才有，加起来几十 GB），而且它是
-                    // 逐首一条长连接、比谱面和 mp3 慢得多 —— 点了下拉就以为"顺手加
-                    // 个 MV"的人会等很久。给两个选择：继续，或者退回无MV。
                     const int picked = std::clamp(ComboBox_GetCurSel(gMvCombo), 0, 3);
                     if (gMvChoice == 0 && picked != 0) {
                         const std::wstring question =
                             L"要下载 MV 吗？\n\n"
-                            L"MV 单独一首就有 10~40 MB（是谱面 + BGM 的 2~4 倍），"
-                            L"整个曲库只有 358 首带 MV，而且下载速度明显更慢 —— "
-                            L"整批下完可能要几十分钟到几个小时。\n\n"
-                            L"选「是」继续，选「否」退回无MV。";
+                            L"MV 下载链路的连接并不稳定且速度极慢，根据用户报告，下载单个 MV 都有可能花费数十分钟时间！";
                         if (MessageBoxW(hwnd, question.c_str(), L"CppSekai 谱面下载器",
                                 MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) {
                             gMvChoice = 0;
@@ -3247,7 +3240,7 @@ namespace
                     clearAllTicks();
                     refreshDownloadedState();
                     rebuildList(windowText(gSearch));
-                    // A run just finished: the panel's ✓已下载 / 勾不上 states are
+                    // A run just finished: the panel's 已下载 / 勾不上 states are
                     // stale until it is rebuilt (previously it only refreshed when
                     // the player picked the song again).
                     updateDetailPanel(gDetailSong);
@@ -3369,7 +3362,7 @@ namespace
                 state = "-"; // 表里没这首歌的定数：能下，但没数字可显示
             }
             if (onDisk) {
-                text += L"   ✓已下载";
+                text += L"   已下载";
                 state += "/have";
             }
             const std::string logText = std::string(kDiffNames[d]) + "=" + state;
@@ -3384,7 +3377,7 @@ namespace
             DetailRow row;
             row.kind = DetailRow::Jacket;
             row.onDisk = files.jacket;
-            row.text = files.jacket ? L"曲绘   ✓已下载" : L"曲绘";
+            row.text = files.jacket ? L"曲绘   已下载" : L"曲绘";
             row.file = widen(id4(song.id) + ".png");
             row.label = files.jacket ? "jacket=have" : "jacket";
             log += " " + row.label;
@@ -3395,7 +3388,7 @@ namespace
             DetailRow row;
             row.kind = DetailRow::Sidecar;
             row.onDisk = files.sidecar;
-            row.text = files.sidecar ? L"元数据   ✓已下载" : L"元数据";
+            row.text = files.sidecar ? L"元数据   已下载" : L"元数据";
             row.file = widen(id4(song.id) + ".json");
             row.label = files.sidecar ? "sidecar=have" : "sidecar";
             log += " " + row.label;
@@ -3428,7 +3421,7 @@ namespace
                     text += L"  " + widen(version.singers);
                 }
                 if (onDisk) {
-                    text += L"   ✓已下载";
+                    text += L"   已下载";
                 }
                 row.text = text;
                 row.file = widen(asset + ".mp3");

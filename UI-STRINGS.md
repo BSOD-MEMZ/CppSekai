@@ -247,7 +247,7 @@
 | `main.cpp:6367` | 选择图片… |
 | `main.cpp:6374` | 清除头像 |
 | `main.cpp:6379` | PNG / JPG / BMP，建议使用正方形图片。多人演出时会显示。 |
-| `main.cpp:6395` | 版本 1.0.0.8 · 许可 AGPL-3.0-only |
+| `main.cpp:6395` | 版本 1.0.0.9 · 许可 AGPL-3.0-only |
 | `main.cpp:6401` | 策划 / 开发　xxt8582753（BSOD-MEMZ） |
 | `main.cpp:6403` | 测试　Shitakara4banme |
 | `main.cpp:6405` | 株洲市南方中学 · 2026 年 9 月 |

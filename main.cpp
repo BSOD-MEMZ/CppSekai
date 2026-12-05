@@ -5320,7 +5320,7 @@ int main(int argc, char** argv)
                         // 缩放上限锁在 100%（SongSelect.cpp 的 fit/scale）。结算页
                         // 是单栏，不受这个上限影响 —— 写清楚，免得以为滑杆失灵。
                         colSet(0);
-                        ui::caption("选曲页最高 100%（固定两栏版式）", 16.0f * ui::scale(),
+                        ui::caption("选曲和演出时仅能设置最高 100% 缩放", 16.0f * ui::scale(),
                             ui::kTitleText, w);
                         colSet(0);
                         ImGui::Text("渲染模式");
@@ -5360,7 +5360,7 @@ int main(int argc, char** argv)
                             persistUserData();
                         }
                         colSet(0);
-                        ImGui::Text("实测 %.0f fps · %d Hz 关垂直同步",
+                        ImGui::Text("当前 %.0f fps",
                             1.0 / std::max(1e-6, lastFrameDeltaSec), displayRefreshHz);
                     },
                     [&](float w) {
@@ -6376,7 +6376,7 @@ int main(int argc, char** argv)
                     }
                     ImGui::EndGroup();
                     contentLeft();
-                    ui::caption("PNG / JPG / BMP，建议使用正方形图片。多人演出时会显示。", 16.0f * s,
+                    ui::caption("支持 PNG/JPG/BMP，建议使用正方形图片。", 16.0f * s,
                         IM_COL32(122, 122, 148, 255), interior);
                 }
             } else if (tab == 6) {
@@ -6392,7 +6392,7 @@ int main(int argc, char** argv)
                 contentLeft();
                 ImGui::PushFont(game::bodyFont(), 22.0f * s);
                 ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(122, 122, 148, 255));
-                ImGui::TextUnformatted("版本 1.0.0.8 · 许可 AGPL-3.0-only");
+                ImGui::TextUnformatted("版本 1.0.0.9 · 许可 AGPL-3.0-only");
                 ImGui::PopStyleColor();
                 ImGui::PopFont();
 
