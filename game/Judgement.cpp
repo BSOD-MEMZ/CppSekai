@@ -787,6 +787,59 @@ Judge JudgementEngine::flickVector(float lanePos, float songTimeSec, float dirX,
     return mStats.lastJudge;
 }
 
+Judge JudgementEngine::flickAny(float songTimeSec)
+{
+    if (!mLoaded || songTimeSec < 0.0f) {
+        return Judge::None;
+    }
+
+    HitNote* best = nullptr;
+    float bestAbsDtMs = std::numeric_limits<float>::max();
+    // Same look-ahead rule as findCandidate(): widest BAD in the table.
+    const float badSec = mWindows.widestBadMs() / 1000.0f;
+    const std::size_t scanEnd = std::min(mNotes.size(), mCursor + 256);
+
+    for (std::size_t i = mCursor; i < scanEnd; ++i) {
+        HitNote& note = mNotes[i];
+        // Only player-swiped notes. A hold's flick tail (kind 2 + holdTail)
+        // counts: without this a hold that ends in a flick is unplayable on a
+        // controller that has no swipe. Taps / traces / ticks never count.
+        if (note.state != 0 || note.kind != 2.0f) {
+            continue;
+        }
+        if (note.timeSec > songTimeSec + badSec) {
+            break;
+        }
+        const TypeWindows windows = mWindows.windowsFor(windowTypeFor(note.kind,
+            noteHasFlag(note.flags, 1), note.holdTail, noteHasFlag(note.flags, kFlagFriction)));
+        const float deltaMs = (songTimeSec - note.timeSec) * 1000.0f;
+        if (-deltaMs > windows.bad.earlyMs || deltaMs > windows.bad.lateMs) {
+            continue;
+        }
+        const float absDtMs = std::fabs(deltaMs);
+        // Nearest in time wins; exact ties go to the earlier note, then to the
+        // leftmost lane. Two presses therefore clear a two-note flick chord.
+        const bool better = best == nullptr
+            || absDtMs < bestAbsDtMs - 0.001f
+            || (std::fabs(absDtMs - bestAbsDtMs) <= 0.001f
+                && (note.timeSec < best->timeSec
+                    || (note.timeSec == best->timeSec && note.center < best->center)));
+        if (better) {
+            best = &note;
+            bestAbsDtMs = absDtMs;
+        }
+    }
+
+    if (best == nullptr) {
+        return Judge::None;
+    }
+    // Hand it to the normal flick path so grading, life, lastHit* and
+    // freshHits (the hit effect) all stay in one place. A (0,0) vector is the
+    // official "no direction information" case, which accepts left/right
+    // arrows too - not a wrong-direction GREAT.
+    return flickVector(best->center, songTimeSec, 0.0f, 0.0f, 0.5f);
+}
+
 void JudgementEngine::judgeHoldTail(ActiveHold& hold, Judge judge, float songTimeSec)
 {
     if (hold.tailIndex >= mNotes.size()) {

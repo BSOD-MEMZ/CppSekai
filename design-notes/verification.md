@@ -68,6 +68,13 @@ tio.AddMouseWheelEvent(0.0f, -2.0f);           // 滚轮两格
 （`tails` 是被判定的长条尾数，`breaks` 是中途松手断连数；完全不输入时 miss 应为音符数、
 `breaks` 为 0、血量掉到 0。若长条开始没打上，整条只算开始那一个 MISS。）
 
+**中二节奏手台 / 空键 Flick**：`.workbuddy/tools/chuni_flick_probe.cpp` 直接喂 HitEvent
+测 `flickAny()`（Tap 不误清 / 左箭头能清 / 双押按两下 / 窗口外 None，共 12 条断言）。
+没有实机时用 `PostMessage` 连续按 `2` `/` `U` 走完整条输入路径，
+`CPSEKAI_KEY_LOG=1` 会打 `[chuni] lane/flick sc=… t=…`；连续按会落在 BAD 窗口早沿，
+所以 `[stats]` 是 GOOD/BAD 而不是 PERFECT —— 这是测试方式决定的，不是映射错了。
+细节见 [`chunithm-pad.md`](chunithm-pad.md)。
+
 **驱动 UI（没有交互会话时）**：`.workbuddy/tools/winsend.c` 编译成 `build/winsend.exe`
 （`zig cc -O2 .workbuddy/tools/winsend.c -o build/winsend.exe`），按标题子串找到窗口后用
 `PostMessage` 送输入，所以能在 `--screenshot` 跑着的时候点按：

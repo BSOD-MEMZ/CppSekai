@@ -375,6 +375,58 @@ namespace
         SDLK_g, SDLK_b, SDLK_h, SDLK_n, SDLK_j, SDLK_m,
     };
 
+    // 中二节奏手台（CHUNITHM 家用手台）的键盘 HID 固件，见
+    // design-notes/chunithm-pad.md。两家常见固件（Sucareto 的 16 键、chu_pico /
+    // UMIGURI 的 32 键）发的是同一套 UMIGURI 物理键位：
+    //   上排  1 Q 2 W 3 E 4 R 5 T 6 Y 7 U 8 I
+    //   下排  A Z S X D C F V G B H N J M K 9
+    // PJSK 只有 12 条轨，所以取**中间 12 列**（第 3~14 列）。32 键固件的
+    // 下排同列也映射到同一组轨：real 手台的上/下排本来就是同一个轨道的两个
+    // 传感器，只映射上排会让"按下排"落到默认 12 键上、整体错一列。
+    // 副作用：下排的 F/H 在演奏中变成轨道键（暂停之后 H 仍然是设置、F 仍然是
+    // 全屏，因为那两条分支在 !paused 时才让位）。
+    // 比的是 scancode 不是 keycode —— 固件发的是物理位置，中文输入法/键盘
+    // 布局不该把这排键的 keysym 改掉。
+    constexpr SDL_Scancode kChuniLaneKeys[12] = {
+        SDL_SCANCODE_2, SDL_SCANCODE_W, SDL_SCANCODE_3, SDL_SCANCODE_E,
+        SDL_SCANCODE_4, SDL_SCANCODE_R, SDL_SCANCODE_5, SDL_SCANCODE_T,
+        SDL_SCANCODE_6, SDL_SCANCODE_Y, SDL_SCANCODE_7, SDL_SCANCODE_U,
+    };
+    constexpr SDL_Scancode kChuniLaneKeysLower[12] = {
+        SDL_SCANCODE_S, SDL_SCANCODE_X, SDL_SCANCODE_D, SDL_SCANCODE_C,
+        SDL_SCANCODE_F, SDL_SCANCODE_V, SDL_SCANCODE_G, SDL_SCANCODE_B,
+        SDL_SCANCODE_H, SDL_SCANCODE_N, SDL_SCANCODE_J, SDL_SCANCODE_M,
+    };
+
+    // AIR 键 = 空键 Flick。两家固件的 AIR 键位不同（Sucareto: / . ' ; ] [，
+    // chu_pico: 0 O L P , .），这里取并集 —— 这些键在两种固件里都不参与
+    // 触摸板，按下就是"甩了一下"。同样按 scancode 认。
+    constexpr SDL_Scancode kChuniFlickKeys[] = {
+        SDL_SCANCODE_SLASH, SDL_SCANCODE_PERIOD, SDL_SCANCODE_APOSTROPHE,
+        SDL_SCANCODE_SEMICOLON, SDL_SCANCODE_RIGHTBRACKET, SDL_SCANCODE_LEFTBRACKET,
+        SDL_SCANCODE_0, SDL_SCANCODE_O, SDL_SCANCODE_L, SDL_SCANCODE_P, SDL_SCANCODE_COMMA,
+    };
+
+    int chuniLaneFromScancode(SDL_Scancode scancode)
+    {
+        for (int lane = 0; lane < 12; ++lane) {
+            if (kChuniLaneKeys[lane] == scancode || kChuniLaneKeysLower[lane] == scancode) {
+                return lane;
+            }
+        }
+        return -1;
+    }
+
+    bool isChuniFlickScancode(SDL_Scancode scancode)
+    {
+        for (const SDL_Scancode key : kChuniFlickKeys) {
+            if (key == scancode) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     float keyLanePos(int lane)
     {
         return static_cast<float>(lane) - 5.5f;
@@ -2877,6 +2929,13 @@ int main(int argc, char** argv)
                     "holdTail=%.0f holdStart=%.0f linked=%d\n",
             windows.perfectMs, windows.greatMs, windows.goodMs, windows.badMs, windows.missAfterMs,
             windows.holdTailGraceMs, windows.holdStartGraceMs, userSettings.linkBadMiss ? 1 : 0);
+        // 手台 / 空键 Flick 也打一行：接上手台发现"按了没反应"时，先看这里是
+        // 不是 off（以及 Flick 绑的是哪个键）。
+        platform::logf(platform::LogSystem, "[settings] chunithm pad=%d flickKey=%s\n",
+            userSettings.chuniPad ? 1 : 0,
+            userSettings.flickKey != 0
+                ? SDL_GetKeyName(static_cast<SDL_Keycode>(userSettings.flickKey))
+                : "none");
         // 演出能量单独一行：结算经验 = 评级经验 x 这个倍率，"打了一首歌经验不对"
         // 第一眼看它。倍率的来历见 game::liveBonusExpMultiplier。
         platform::logf(platform::LogSystem, "[settings] live bonus %d -> exp x%.0f\n",
@@ -3916,6 +3975,45 @@ int main(int argc, char** argv)
     // 设置 → 演奏 → 按键映射 正在等一个新键的 lane（-1 = 没在等）。放在 main() 作用域里
     // 是因为下面 KEYDOWN 那段要用它把这按键吞掉 —— 改键位时不能顺手打出一个 note。
     int rebindLane = -1;
+    // 同一张卡片里「Flick 键」那一格也在等键；和 rebindLane 互斥。
+    bool rebindFlickKey = false;
+
+    // 一次轨道按键（键盘 / 手台共用）：记录按住的轨、点亮按压反馈、先试 Tap
+    // 再试向上的 Flick。官方方向判定是 dot(v, noteDir) >= 0，朝上的 (0,1) 对
+    // 左/右箭头也成立，所以这一下能清本轨的 Flick；不在本轨（或根本没按键）
+    // 的 Flick 才走 flickAny。
+    const auto pressLane = [&](int lane, double songTime) {
+        keyHeld[lane] = true;
+        lanePress[static_cast<size_t>(lane)] = 1.0f;
+        const game::Judge result =
+            judgement.tap(keyLanePos(lane), static_cast<float>(songTime), false, 0.5f);
+        game::Judge flickResult = game::Judge::None;
+        if (result == game::Judge::None) {
+            flickResult = judgement.flick(
+                keyLanePos(lane), static_cast<float>(songTime), game::FlickUp, 0.5f);
+        }
+        if (result != game::Judge::None || flickResult != game::Judge::None) {
+            playHitSe(audio, judgement, seVolume);
+        }
+    };
+
+    // 「空键 Flick」/ 手台 AIR 键：没有轨也没有方向，清掉时间上最近的那个
+    // Flick。手台/键盘做不出左右滑动，这是它的替代输入（见 flickAny）。
+    const auto pressFlickKey = [&](double songTime) {
+        const game::Judge result = judgement.flickAny(static_cast<float>(songTime));
+        if (result != game::Judge::None) {
+            playHitSe(audio, judgement, seVolume);
+        }
+    };
+
+    const auto isLaneKeycode = [&](SDL_Keycode key) {
+        for (int lane = 0; lane < 12; ++lane) {
+            if (laneKeys[lane] == key) {
+                return true;
+            }
+        }
+        return false;
+    };
 
     // 触摸屏上的"右键"：SDL 不会替我们合成，所以自己计时 —— 按住 550 ms 且手指基本
     // 没移动，就往 ImGui 的输入队列里注入一次右键点击（曲目行弹收藏菜单、搜索框弹
@@ -5207,6 +5305,27 @@ int main(int argc, char** argv)
                         if (ui::capsuleButton(keyLabel, ImVec2(w, 40.0f * s), false)) {
                             keymapCardOpen = true;
                         }
+                        // 中二节奏手台（CHUNITHM 家用手台）：16/32 键键盘固件，
+                        // 固定键位见 design-notes/chunithm-pad.md。默认关 —— 它只
+                        // 在演奏中接管那 12 个键，菜单里仍是普通键盘。
+                        colSet(0);
+                        bool chuniPadBox = userSettings.chuniPad;
+                        ui::checkBox("中二节奏手台", &chuniPadBox, w);
+                        if (chuniPadBox != userSettings.chuniPad) {
+                            userSettings.chuniPad = chuniPadBox;
+                            persistUserData();
+                            platform::logf(platform::LogSystem, "[settings] chunithm pad %s\n",
+                                userSettings.chuniPad ? "on" : "off");
+                            std::fflush(stdout);
+                        }
+                        if (userSettings.chuniPad) {
+                            colSet(0);
+                            // TextWrapped() re-pushes wrap-at-window-edge, so the
+                            // column width has to go through TextUnformatted().
+                            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w);
+                            ImGui::TextUnformatted("中间 12 列（上下排）= 12 轨，AIR 键 = Flick");
+                            ImGui::PopTextWrapPos();
+                        }
                     },
                     [&](float w) {
                         // 手柄震动 + 震动: everything under here needs a pad with
@@ -5361,7 +5480,7 @@ int main(int argc, char** argv)
                         }
                         colSet(0);
                         ImGui::Text("当前 %.0f fps",
-                            1.0 / std::max(1e-6, lastFrameDeltaSec), displayRefreshHz);
+                            1.0 / std::max(1e-6, lastFrameDeltaSec));
                     },
                     [&](float w) {
                         colSet(1);
@@ -6543,6 +6662,7 @@ int main(int argc, char** argv)
             // 会吃掉每一笔 SDL_KEYDOWN，留着的话回到游戏里按键全没反应 —— 不等
             // 关闭动画播完，现在就清。
             rebindLane = -1;
+            rebindFlickKey = false;
         }
         if (!keymapCardAlive) {
             return;
@@ -6551,7 +6671,7 @@ int main(int argc, char** argv)
         ui::PadScope padScope(keymapCardOpen);
         const float s = ui::scale();
         ImGuiIO& io = ImGui::GetIO();
-        ImVec2 cardSize = ImVec2(520.0f * s, 440.0f * s);
+        ImVec2 cardSize = ImVec2(520.0f * s, 540.0f * s);
         ImVec2 cardCenter = ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f);
         const float interior = cardSize.x - 56.0f * s;
         const float padX = 28.0f * s;
@@ -6592,8 +6712,41 @@ int main(int argc, char** argv)
                 if (ui::capsuleButton(keyLabel, ImVec2(cellW, cellH), rebindLane == lane)) {
                     // 再点一次同一格 = 取消等待（原来的行为）。
                     rebindLane = rebindLane == lane ? -1 : lane;
+                    rebindFlickKey = false;
                 }
             }
+
+            // 「空键 Flick」：手台没有滑动方向，绑一个空键按一下就清掉时间上
+            // 最近的那个 Flick（左右箭头也能清）。手台模式下 AIR 键也走这条路。
+            ImGui::SetCursorScreenPos(ImVec2(cardLeft + padX,
+                ImGui::GetCursorScreenPos().y + 14.0f * s));
+            char flickLabel[128];
+            if (rebindFlickKey) {
+                std::snprintf(flickLabel, sizeof(flickLabel), "Flick 键　按新键…（ESC 取消）");
+            } else if (userSettings.flickKey != 0) {
+                std::snprintf(flickLabel, sizeof(flickLabel), "Flick 键　%s",
+                    SDL_GetKeyName(static_cast<SDL_Keycode>(userSettings.flickKey)));
+            } else {
+                std::snprintf(flickLabel, sizeof(flickLabel), "Flick 键　未绑定（点这里设置）");
+            }
+            if (ui::capsuleButton(flickLabel, ImVec2(interior, 46.0f * s), rebindFlickKey)) {
+                rebindFlickKey = !rebindFlickKey;
+                rebindLane = -1;
+            }
+
+            // 说明文字用更小一号的灰字：卡片里已经有 12 个格子，别抢视线。
+            ImGui::PushFont(game::bodyFont(), 18.0f * s);
+            ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(110, 110, 132, 255));
+            ImGui::SetCursorScreenPos(ImVec2(cardLeft + padX,
+                ImGui::GetCursorScreenPos().y + 10.0f * s));
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + interior);
+            ImGui::TextUnformatted(
+                "中二节奏手台：中间 12 列（上排 2 W 3 E 4 R 5 T 6 Y 7 U，32 键固件的下排同列也算）"
+                "= 12 条轨，AIR 键 = Flick；开关在 设置 → 演奏 → 中二节奏手台。"
+                "没有 AIR 键的固件把 Flick 绑到 1 / Q / 8 / I 这类空键即可。");
+            ImGui::PopTextWrapPos();
+            ImGui::PopStyleColor();
+            ImGui::PopFont();
             ImGui::PopFont();
             ImGui::PopStyleColor();
 
@@ -6602,8 +6755,10 @@ int main(int argc, char** argv)
             const float btnW = (interior - 8.0f * s) * 0.5f;
             if (ui::capsuleButton("恢复默认键位", ImVec2(btnW, 46.0f * s), false)) {
                 userSettings.laneKeys.clear(); // 空数组 = 回落到 kLaneKeys
+                userSettings.flickKey = 0;     // Flick 键的默认值就是"没绑"
                 applyLaneKeys();
                 rebindLane = -1;
+                rebindFlickKey = false;
                 persistUserData();
             }
             ImGui::SameLine();
@@ -8535,26 +8690,55 @@ int main(int argc, char** argv)
                     // 设置 → 演奏 → 按键映射 在等新键位：这一下只用来绑定 —— 新键要是
                     // 已经被别的 lane 占了就直接跟它对调（不用先清空），ESC 取消，
                     // 之后一律 break 掉：改键位时不该顺手打出一个 note。
-                    if (rebindLane >= 0) {
+                    // 同一张卡片的「Flick 键」共用这个等待状态（rebindFlickKey）：
+                    // Flick 键不能和轨道键重复，重复了就继续等，ESC 取消。
+                    if (rebindLane >= 0 || rebindFlickKey) {
                         const SDL_Keycode picked = event.key.keysym.sym;
-                        if (picked != SDLK_ESCAPE) {
-                            for (int i = 0; i < 12; ++i) {
-                                if (i != rebindLane && laneKeys[i] == picked) {
-                                    laneKeys[i] = laneKeys[rebindLane];
-                                    break;
-                                }
+                        if (picked == SDLK_ESCAPE) {
+                            rebindLane = -1;
+                            rebindFlickKey = false;
+                            break;
+                        }
+                        if (rebindFlickKey) {
+                            // 空格在演奏里是暂停，不能拿来做 Flick（会跟暂停抢）。
+                            if (isLaneKeycode(picked) || picked == SDLK_SPACE) {
+                                platform::logf(platform::LogInput,
+                                    "[keys] flick key %s is reserved; pick another (ESC cancels)\n",
+                                    SDL_GetKeyName(picked));
+                                std::fflush(stdout);
+                                break;
                             }
-                            laneKeys[rebindLane] = picked;
-                            userSettings.laneKeys.assign(12, 0);
-                            for (int i = 0; i < 12; ++i) {
-                                userSettings.laneKeys[static_cast<size_t>(i)] =
-                                    static_cast<int>(laneKeys[i]);
-                            }
+                            userSettings.flickKey = static_cast<int>(picked);
                             persistUserData();
-                            platform::logf(platform::LogInput, "[keys] lane %d -> %s\n", rebindLane + 1,
+                            platform::logf(platform::LogInput, "[keys] flick -> %s\n",
                                 SDL_GetKeyName(picked));
                             std::fflush(stdout);
+                            rebindFlickKey = false;
+                            break;
                         }
+                        for (int i = 0; i < 12; ++i) {
+                            if (i != rebindLane && laneKeys[i] == picked) {
+                                laneKeys[i] = laneKeys[rebindLane];
+                                break;
+                            }
+                        }
+                        laneKeys[rebindLane] = picked;
+                        // 同一个键不能既是轨又是 Flick：绑轨时把 Flick 清掉，
+                        // 否则演奏里它会先被 Flick 那条路吃掉。
+                        if (userSettings.flickKey == static_cast<int>(picked)) {
+                            userSettings.flickKey = 0;
+                            platform::logf(platform::LogInput,
+                                "[keys] flick key taken over by lane %d\n", rebindLane + 1);
+                        }
+                        userSettings.laneKeys.assign(12, 0);
+                        for (int i = 0; i < 12; ++i) {
+                            userSettings.laneKeys[static_cast<size_t>(i)] =
+                                static_cast<int>(laneKeys[i]);
+                        }
+                        persistUserData();
+                        platform::logf(platform::LogInput, "[keys] lane %d -> %s\n", rebindLane + 1,
+                            SDL_GetKeyName(picked));
+                        std::fflush(stdout);
                         rebindLane = -1;
                         break;
                     }
@@ -8597,6 +8781,47 @@ int main(int argc, char** argv)
                         break;
                     default:
                         break;
+                    }
+                    // 中二节奏手台 / 空键 Flick：这一段必须排在下面的 F/H 热键
+                    // **之前** —— 32 键固件的下排 F/H 就是手台的轨道键，不能同时
+                    // 当全屏/设置热键。只在演奏中接管（暂停/菜单里不接管，所以那
+                    // 时 F/H 仍然是原功能），并且放过 Ctrl 组合键（Ctrl+O）。
+                    if (state == AppState::Play && !autoPlay && !paused
+                        && (event.key.keysym.mod & KMOD_CTRL) == 0
+                        && !ImGui::GetIO().WantTextInput) {
+                        const double songTime = songTimeAtEvent(event.key.timestamp);
+                        bool handled = false;
+                        if (userSettings.chuniPad) {
+                            const int chuniLane = chuniLaneFromScancode(event.key.keysym.scancode);
+                            if (chuniLane >= 0) {
+                                if (std::getenv("CPSEKAI_KEY_LOG") != nullptr) {
+                                    platform::logf(platform::LogInput,
+                                        "[chuni] lane %d sc=%d t=%.3f\n", chuniLane + 1,
+                                        static_cast<int>(event.key.keysym.scancode), songTime);
+                                }
+                                pressLane(chuniLane, songTime);
+                                handled = true;
+                            } else if (isChuniFlickScancode(event.key.keysym.scancode)) {
+                                if (std::getenv("CPSEKAI_KEY_LOG") != nullptr) {
+                                    platform::logf(platform::LogInput,
+                                        "[chuni] flick sc=%d t=%.3f\n",
+                                        static_cast<int>(event.key.keysym.scancode), songTime);
+                                }
+                                pressFlickKey(songTime);
+                                handled = true;
+                            }
+                        }
+                        // 「空键 Flick」：和手台模式独立，普通键盘绑一个空键也能用。
+                        // 万一同一个键又被绑成了轨道键，轨道优先。
+                        if (!handled && userSettings.flickKey != 0
+                            && event.key.keysym.sym == static_cast<SDL_Keycode>(userSettings.flickKey)
+                            && !isLaneKeycode(event.key.keysym.sym)) {
+                            pressFlickKey(songTime);
+                            handled = true;
+                        }
+                        if (handled) {
+                            break;
+                        }
                     }
                     // A focused ImGui text field (the song-search box) owns the
                     // keyboard: typing "f" used to toggle fullscreen in the
@@ -8650,23 +8875,11 @@ int main(int argc, char** argv)
                         // 按事件时间戳回推判定时刻（见 songTimeAtEvent）：低帧率下
                         // 事件在队列里等的那一帧，本来会被算成"你按晚了"。
                         const double songTime = songTimeAtEvent(event.key.timestamp);
+                        // 普通 12 键。手台 / 空键 Flick 在 F/H 热键之前就吃掉了
+                        // （见上面那段），这里只处理剩下的键位。
                         for (int lane = 0; lane < 12; ++lane) {
                             if (event.key.keysym.sym == laneKeys[lane]) {
-                                keyHeld[lane] = true;
-                                lanePress[static_cast<size_t>(lane)] = 1.0f;
-                                const game::Judge result =
-                                    judgement.tap(keyLanePos(lane), static_cast<float>(songTime), false, 0.5f);
-                                game::Judge flickResult = game::Judge::None;
-                                if (result == game::Judge::None) {
-                                    // Keyboard has no swipe direction; keys can
-                                    // still clear up/default flicks (left/right
-                                    // flicks need a real swipe).
-                                    flickResult = judgement.flick(
-                                        keyLanePos(lane), static_cast<float>(songTime), game::FlickUp, 0.5f);
-                                }
-                                if (result != game::Judge::None || flickResult != game::Judge::None) {
-                                    playHitSe(audio, judgement, seVolume);
-                                }
+                                pressLane(lane, songTime);
                             }
                         }
                     }
@@ -8677,6 +8890,12 @@ int main(int argc, char** argv)
                         for (int lane = 0; lane < 12; ++lane) {
                             if (event.key.keysym.sym == laneKeys[lane]) {
                                 keyHeld[lane] = false;
+                            }
+                        }
+                        if (userSettings.chuniPad) {
+                            const int chuniLane = chuniLaneFromScancode(event.key.keysym.scancode);
+                            if (chuniLane >= 0) {
+                                keyHeld[chuniLane] = false;
                             }
                         }
                     }
@@ -9291,6 +9510,7 @@ int main(int argc, char** argv)
                 std::fflush(stdout);
                 keymapCardOpen = false;
                 rebindLane = -1;
+                rebindFlickKey = false;
             } else if (logCardAlive) {
                 logCardOpen = false;
             } else if (vocalPrefCardAlive) {

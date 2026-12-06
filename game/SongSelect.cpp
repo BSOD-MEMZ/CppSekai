@@ -1405,6 +1405,8 @@ void loadUserData(const std::string& path, UserSettings& settings,
             settings.simpleEffects = s.value("simpleEffects", settings.simpleEffects);
             settings.showFps = s.value("showFps", settings.showFps);
             settings.laneKeys = s.value("laneKeys", settings.laneKeys);
+            settings.chuniPad = s.value("chuniPad", settings.chuniPad);
+            settings.flickKey = s.value("flickKey", settings.flickKey);
             settings.favoriteMusicIds = s.value("favoriteMusicIds", settings.favoriteMusicIds);
             settings.recentSusPaths = s.value("recentSusPaths", settings.recentSusPaths);
             settings.perfectMs = s.value("perfectMs", settings.perfectMs);
@@ -1598,6 +1600,8 @@ void saveUserData(const std::string& path, const UserSettings& settings,
         {"simpleEffects", settings.simpleEffects},
         {"showFps", settings.showFps},
         {"laneKeys", settings.laneKeys},
+        {"chuniPad", settings.chuniPad},
+        {"flickKey", settings.flickKey},
         {"favoriteMusicIds", settings.favoriteMusicIds},
         {"recentSusPaths", settings.recentSusPaths},
         {"perfectMs", settings.perfectMs},

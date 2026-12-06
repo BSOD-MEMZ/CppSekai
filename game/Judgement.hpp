@@ -280,6 +280,19 @@ class JudgementEngine
     // skips the test. See findCandidate().
     Judge flickVector(float lanePos, float songTimeSec, float dirX, float dirY, float margin = 0.5f);
 
+    // 中二节奏手台的「空键」Flick：没有轨、没有方向的一次 Flick。
+    //
+    // 手台的键盘固件只有离散的触摸键，做不出 PJSK 的滑动方向；把某个空键
+    // 绑成 Flick 之后，按一下就等于"朝任意方向甩了一下"——官方判定里 (0,0)
+    // 这个"无方向"向量本来就对左/右箭头都成立（dot(v, noteDir) >= 0），
+    // 所以左/右 Flick 也能清，不会被降成 GREAT。
+    //
+    // 目标音符 = 当前**时间上最近**的一个待判 Flick（kind 2，含长条的 Flick
+    // 尾判），只要求它落在自己的 BAD 窗口里；同一帧几个 Flick 并列时先清
+    // 早的、再清靠左的，连按两下就是双押。Flick 相邻的普通 Tap 不会被误清。
+    // 没命中返回 Judge::None。
+    Judge flickAny(float songTimeSec);
+
     // Keyboard lane tracking for hold notes. heldLanes is a list of currently
     // held lane positions; touches count as holds while the finger is down.
     void setHoldLanes(const std::vector<float>& lanes) { mHoldLanes = lanes; }

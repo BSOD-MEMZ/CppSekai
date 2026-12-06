@@ -217,6 +217,20 @@ struct UserSettings
     // 每 lane 一个键位，存 SDL_Keycode 的数值（见 main.cpp 的 kLaneKeys 作默认）。
     // 空数组 = 用默认的 z s x d c v g b h n j m；长度为 12 时逐 lane 生效。
     std::vector<int> laneKeys;
+    // 中二节奏手台（CHUNITHM 家用手台）的键盘 HID 固件模式，默认关。
+    //
+    // 手台固件（Sucareto 16 键 / UMIGURI 32 键）把触摸板发成一排键盘键：
+    // 上排 1 Q 2 W 3 E 4 R 5 T 6 Y 7 U 8 I（下排 A Z S X D C F V G B H N J M K 9）。
+    // 打开后 main.cpp 用**中间 12 列**当 12 条轨（上排 2 W 3 E 4 R 5 T 6 Y 7 U，
+    // 32 键固件的下排同列也映射到同一轨），AIR 键（/ . ' ; ] [ 或 0 O L P , .）
+    // 当 Flick —— 见 design-notes/chunithm-pad.md。
+    // 只在演奏中接管；菜单里这些键还是普通键盘。手台没有方向，所以 Flick 由
+    // flickKey / AIR 键走一键判定（见下面 flickKey）。
+    bool chuniPad = false;
+    // 「空键 Flick」：一个和 12 条轨都不冲突的键（SDL_Keycode，0 = 没绑）。
+    // 按一下 = 清掉当前时间上最近的一个待判 Flick（不看轨、不看方向）——
+    // 手台/键盘做不出左右滑动时的替代输入。见 game/Judgement.hpp 的 flickAny()。
+    int flickKey = 0;
     // 收藏夹里的曲目，按 musicId 记（0 表示这个谱面文件没有编号，不收）。
     // 列表分组可以按它分「收藏 / 其他」，右键曲目即可切换。
     std::vector<int> favoriteMusicIds;
