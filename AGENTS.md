@@ -73,6 +73,13 @@ CppSekai：Project SEKAI 风格 SUS 谱面 Windows 原生游玩器。
   **格 224×224 / 间距 40 / 左内边距 30 / 3 列**、格距 264、池 **18 格**、选中外框 **268**；
   枚举 `MusicListViewMode{List=0,Grid=1}`，切换是**两个容器整体 SetActive**。
   示意图 [`docs/select-viewmode.png`](docs/select-viewmode.png)。**做封面视图先看这篇。**
+- `SONOLUS-COMPAT.md` —— **Sonolus 谱面兼容方案（2026-12-06）**：`Next-SEKAI` /
+  `NextRUSH+` 的 LevelData 怎么转成 SUS（`lane/size → sus_lane 2..13 / width`、
+  `#BEAT → tick 480`、`Connector` 重建 slide、`#TIMESCALE_*` 只影响滚动不影响判定），
+  以及**哪些东西是故意丢的**（Damage/Fake/Skill/guide/曲线）。附
+  `OpenSekai` 的 `score.json` ≈ PJSK 内部 score-maker 格式、能直接走 `pjsk` 转换，
+  比 LevelData 简单一个量级。工具 `.workbuddy/tools/sonolus2sus.py`。
+  **接 Sonolus 谱面 / 改转换规则前先看这篇。**
 - `FINAL-CONFIRM.md` —— **最终确认页（703）的逐节点实测（2026-11-22）**：每个零件的
   1920×1080 绝对矩形、sprite、`m_Type`、`m_Color`、字号，全部抄自 `final703.txt` +
   `final_geo.txt` + `final_full.json`（含 **`m_IsActive`**）。三条要点：
