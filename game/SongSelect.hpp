@@ -59,6 +59,15 @@ struct ChartEntry
     unsigned mvMask = 0;
     // musics.json 的 isNewlyWrittenMusic（「書き下ろし楽曲」）。
     bool newlyWritten = false;
+
+    // Sonolus 导入的谱面（见 SONOLUS-COMPAT.md）。`susPath` 这时指向源文件
+    // （level.json / .nsld / .scp / .oskp）或 OpenSekai 曲包目录本身，真正的
+    // SUS / score.json 由 platform::sonolus::read() 在开局时现转（有缓存）。
+    bool sonolus = false;
+    // "next-sekai" / "nextrush" / "opensekai" —— 选曲信息栏和日志用。
+    std::string sonolusFamily;
+    // P4 的一行提示：转换降级了什么（变速 / 曲线 / 丢弃的音符）。空 = 没有降级。
+    std::string sonolusNote;
 };
 
 // Persisted play results, keyed by the chart's file name (e.g.
@@ -640,6 +649,15 @@ bool musicIsNewlyWritten(int musicId);
 // Recursively collects *.sus under dir (bounded depth). Entries are sorted
 // by title then file name.
 std::vector<ChartEntry> scanChartFolder(const std::string& dir);
+
+// Sonolus 谱面（SONOLUS-COMPAT.md）：把 <dir>/sonolus/** 下的 LevelData /
+// .nsld / .scp / .oskp 和 OpenSekai 曲包目录扫成 ChartEntry。scanChartFolder()
+// 会把它并进返回值；`--sonolus <path>` 走下面那条单文件路径。
+std::vector<ChartEntry> scanSonolusFolder(const std::string& dir);
+
+// 把单个路径（LevelData / score.json / .scp / 曲包目录）变成一个 ChartEntry，
+// 元数据取自导入结果 + 文件名。失败时返回 false 并在 error 里说明原因。
+bool sonolusChartEntry(const std::string& path, ChartEntry& entry, std::string& error);
 
 // "0075_master" -> "MASTER", "easy" -> "EASY"; empty when nothing matches.
 std::string inferDifficulty(const std::string& name);

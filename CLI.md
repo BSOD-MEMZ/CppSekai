@@ -76,7 +76,7 @@ exe 是 **Windows 子系统**（不是控制台程序），所以：
 ```
 cppsekai [--sus <file.sus>] [--bgm <audio>] [--charts <dir>] [--cover <image>]
          [--offset <sec>] [--filler <sec>] [--auto] [--speed <1-12>]
-         [--se-volume <0-1>] [--lead-in <sec>]
+         [--sonolus <chart>] [--se-volume <0-1>] [--lead-in <sec>]
          [--title <text>] [--lyricist <text>] [--composer <text>]
          [--arranger <text>] [--vocal <text>] [--difficulty <text>]
          [--width <px>] [--height <px>] [--window borderless|windowed|fullscreen]
@@ -95,6 +95,7 @@ cppsekai [--sus <file.sus>] [--bgm <audio>] [--charts <dir>] [--cover <image>]
 | 参数 | 说明 |
 |---|---|
 | `--sus <file.sus>` | 指定谱面。给了就直接进演奏，不给就进选曲界面。**脚本 / 无头运行时给绝对路径最稳**：Git Bash 的 MSYS 会改写以 `..` 开头的相对参数，`../charts/x.sus` 会被改到别的地方去 |
+| `--sonolus <chart>` | 直接打一张 Sonolus 谱面，不经过 `charts/` 扫描：Next-SEKAI / NextRUSH+ 的 LevelData（`.json` / `.json.gz` / `.nsld`）、Sonolus 曲包（`.scp` / `.nxsp` / `.oskp`）、或 OpenSekai 曲包目录（`manifest.json` + `score.json`）。**有损**，哪些东西被丢掉见 [`SONOLUS-COMPAT.md`](SONOLUS-COMPAT.md) §5。选曲界面也会自动扫 `charts/sonolus/**`，文件拖进窗口同样能开 |
 | `--bgm <audio>` | BGM 文件。不给时用谱面旁边的 sidecar（同目录同名音频） |
 | `--charts <dir>` | 谱面目录，同时决定 F5 重扫的目录 |
 | `--cover <image>` | 曲绘，不给时用 sidecar / 同目录的 jacket |

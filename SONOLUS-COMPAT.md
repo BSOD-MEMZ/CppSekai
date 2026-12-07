@@ -1,12 +1,17 @@
 # SONOLUS-COMPAT.md — Sonolus 谱面兼容（Next-SEKAI / NextRUSH+ / OpenSekai）
 
-> 2026-12-06。**这是方案 + 实测记录，不是已完成的功能**。游戏本体还没有接；
-> 目前只有 `.workbuddy/tools/sonolus2sus.py` 这个离线转换器，能把 LevelData 转成
-> CppSekai 能直接打的 SUS。
+> 2026-12-06 立项，**2026-12-07 已接进游戏（P1–P4 全部完成）**。
+> 现在有两条路：
+>
+> * **游戏里直接打** —— `charts/sonolus/**` 或 `--sonolus <path>`，也可以把
+>   文件拖进选曲界面。导入在 `platform/SonolusImport.cpp`，LevelData 现转 SUS，
+>   OpenSekai 的 `score.json` 交给核心直读。
+> * **离线转成 .sus** —— `.workbuddy/tools/sonolus2sus.py`（C++ 版和它逐字节一致，
+>   见 §6 的回归方法）。
 >
 > 结论：**Next-SEKAI 系可以靠"LevelData → SUS"接进来，有损但能玩**；
 > **OpenSekai 比它简单得多**，因为它的 `score.json` 就是 PJSK 内部的
-> score-maker 格式。
+> score-maker 格式，核心本来就会读。
 
 ---
 
@@ -14,8 +19,8 @@
 
 | 目标 | 难度 | 做法 | 状态 |
 |---|---|---|---|
-| **Next-SEKAI / NextRUSH+** | 中 | LevelData → SUS（本仓库转换器） | ✅ 已跑通真实谱 |
-| **cubeww/OpenSekai + atlas 的 `score.json`** | 低 | score.json ≈ PJSK 内部格式 → SUS | ✅ 已验证能读 |
+| **Next-SEKAI / NextRUSH+** | 中 | LevelData → SUS（`SonolusImport.cpp`） | ✅ 已跑通真实谱，游戏内可玩 |
+| **cubeww/OpenSekai + atlas 的 `score.json`** | 低 | score.json → 核心 `loadCustomScoreJsonTextPrecise` | ✅ 已验证能读、能打 |
 | **任意 Sonolus 引擎** | 不现实 | 每个 engine 一套 archetype 表 | ❌ 不做 |
 
 ---
@@ -263,14 +268,73 @@ atlas 除了 `score.json`，还支持 `chartFormat: "next-rush"` 的原生 Level
 
 ---
 
-## 8. 接进游戏的路线（还没做）
+## 8. 已实现（2026-12-07）
 
-| 阶段 | 内容 | 估时 |
+| 阶段 | 落地的东西 | 在哪 |
 |---|---|---|
-| **P1** | 把 `sonolus2sus.py` 的逻辑搬进 C++（`platform/SonolusImport.cpp`），输出内存 SUS 字符串喂 `loadSusTextPrecise` | 3–5 天 |
-| **P2** | 选曲界面认 `charts/sonolus/**`、`--sonolus <path>`、解包 `.scp`/`.oskp` | 3–5 天 |
-| **P3** | OpenSekai `score.json` 直读（比 P1 还简单，可以并到 P2） | 1–2 天 |
-| **P4** | 视觉提示："这张谱是 Sonolus 导入的，变速/曲线已降级" | 0.5 天 |
+| **P1** | `sonolus2sus.py` 的 C++ 移植：LevelData（含 gzip / zip）→ 内存 SUS 字符串 → `loadSusTextPrecise` | `platform/SonolusImport.cpp`（+ `platform/Inflate.cpp`） |
+| **P2** | 选曲界面扫 `charts/sonolus/**`、`--sonolus <path>`、拖放、`.scp`/`.nxsp`/`.oskp` 解包（音频 / 曲绘落到 `.imported/`） | `game/SongSelect.cpp`、`main.cpp` |
+| **P3** | OpenSekai / PJSK `score.json` 直读，**不转 SUS**：核心自带 `custom_score_json` 解析器，走 `loadCustomScoreJsonTextPrecise` | `platform/SonolusImport.cpp` + `core_api` |
+| **P4** | 手机面板上 `SONOLUS` 徽章（確定 左边），真的丢了东西才加一行琥珀色小字（`变速已降级` / `丢弃 N 音符`） | `game/SongSelect.cpp` |
+
+### 8.1 认哪些文件
+
+| 路径 | 当什么 |
+|---|---|
+| `charts/sonolus/**/*.json` / `*.json.gz` / `*.nsld` | LevelData |
+| `charts/sonolus/**/*.scp` / `*.nxsp` / `*.oskp` | zip：里面有 `score.json` 就按 OpenSekai 曲包，否则找 `level.json` 当 LevelData |
+| `charts/sonolus/**/<目录>/score.json` | OpenSekai 曲包目录（`manifest.json` 可选；`audioFileName` / `jacketFileName` 指的文件一起读） |
+| 谱面根目录下任意位置的 `*.nsld` / `*.scp` / `*.nxsp` / `*.oskp` | 同上（这几个扩展名不会和 `.sus` 的 sidecar 撞车） |
+
+**纯 `.json` 只在 `sonolus/` 子树里才当谱面**：谱面根目录下的 `0075.json` 是
+sidecar（曲名 / 作曲 / `fillerSec`），把它当 LevelData 试一遍等于每张谱多开一次
+文件，报错信息还会淹掉真正的谱面。
+
+### 8.2 实现要点（和 Python 版的差异）
+
+1. **gzip / zip 自己解**：`platform/Inflate.cpp` 是手写的 RFC1951/1952 解码器
+   （canonical Huffman，"puff" 那套），不引 zlib —— 发行包仍然是 exe + SDL2.dll。
+2. **`#WAVEOFFSET` 就是 `bgmOffset`**：Sonolus 的 `bgmOffset` 与 SUS 的
+   `#WAVEOFFSET` 同义（都是"谱面时间 0 对应音频的哪一秒"），所以只走一个通道，
+   不会和自动静音检测叠加。负值会被 `Audio` 的 `max(0, …)` 夹到 0。
+3. **难度兜底 MASTER**：社区谱面绝大多数是 MASTER，文件名常常不带难度；不给默认值
+   的话 `diffIndexOf("") = -1`，这张谱在手机面板上没有任何难度按钮可按。
+   `manifest.json` 的 `musicDifficultyType` 优先。
+4. **导入结果有缓存**（路径 + 大小 + mtime）：F5 重扫不会把每张谱再解一遍，
+   解包出来的音频也不会每帧重写。
+5. **失败不吞**：解析失败会在 `[sonolus]` 日志里留一行原因，选曲列表里不会出现
+   半张谱（`scanSonolusFolder` 只收成功的那几条）。
+
+### 8.3 怎么验
+
+```bash
+# 1) 离线转换器（Python）和 C++ 版逐字节比对
+python .workbuddy/tools/sonolus2sus.py level.json -o py.sus --report
+build/cppsekai.exe --sonolus level.json --dump-events 3 --screenshot shots/a.png
+#    把 LevelData 的实体统计 / slide 点数 / BPM 数对齐，SUS 正文除 #TITLE 外应当一致
+
+# 2) 游戏内（无头）
+build/cppsekai.exe --sonolus song.nsld --dump-events 5 --screenshot shots/play.png --screenshot-time 8
+build/cppsekai.exe --screenshot shots/select.png --screenshot-time 1.5   # 看 SONOLUS 徽章
+```
+
+2026-12-07 实测（`0001_master.sus` → `rg-converters` → Next-SEKAI LevelData）：
+
+```
+[sonolus] chounights.nsld: next-sekai, 414 single / 109 slides (856 points), 1 bpm change(s), lossy
+[judge] 1194 event(s): 741 note(s), 109 hold(s), 109 tail(s) matched (core flags tails)
+[play] chart end 120.00s, track 120.00s
+```
+
+同一张谱走 `score.json`（OpenSekai 路径）：
+
+```
+[sonolus] chounights.score.json: opensekai, score.json (note list 由核心直读)
+[judge] 1256 event(s): 741 note(s), 109 hold(s), 109 tail(s) matched (core flags tails)
+```
+
+两条路的 **note / hold / tail 数完全一致**；`score.json` 多出 62 个 `kind=4`
+（长条中段的 tick）—— 那是"直读内部格式"比"SUS 中转"多保留的中段，属于预期。
 
 **不做**：Sonolus 服务器浏览（会破坏"游戏本体没有网络代码"这条）、
 任意 engine 适配、曲线长条渲染。

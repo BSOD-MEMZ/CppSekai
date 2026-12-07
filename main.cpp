@@ -21,6 +21,7 @@
 #include "platform/VideoPlayer.hpp"
 #include "platform/SystemMedia.hpp"
 #include "platform/ChartDlGuide.hpp"
+#include "platform/SonolusImport.hpp" // Sonolus 谱面导入（SONOLUS-COMPAT.md）
 #include "game/Intro.hpp"
 #include "game/DecideBurst.hpp"
 #include "game/Judgement.hpp"
@@ -116,6 +117,8 @@ std::string browseForChart(HWND owner, const std::string& initialDir)
     const std::wstring initialW = path_utf8::widen(initialDir);
     const std::wstring filter =
         std::wstring(L"SUS 谱面 (*.sus)") + L'\0' + L"*.sus" + L'\0'
+        + L"Sonolus 谱面 (*.nsld;*.scp;*.nxsp;*.oskp;*.json)" + L'\0'
+        + L"*.nsld;*.scp;*.nxsp;*.oskp;*.json" + L'\0'
         + L"所有文件 (*.*)" + L'\0' + L"*.*" + L'\0';
 
     OPENFILENAMEW ofn{};
@@ -636,7 +639,7 @@ namespace
     void printUsage()
     {        std::printf(
             "CppSekai - Project SEKAI style SUS chart player\n"
-            "Usage: cppsekai [--sus <file.sus>] [--bgm <audio>] [--charts <dir>]\n"
+            "Usage: cppsekai [--sus <file.sus>] [--sonolus <chart>] [--bgm <audio>] [--charts <dir>]\n"
             "                [--offset <sec>] [--filler <sec>] [--auto] [--speed <1-12>]\n"
             "                [--se-volume <0-1>] [--lead-in <sec>] [--cover <image>]\n"
                 "                [--screenshot <png>] [--screenshot-time <sec>]\n"
@@ -652,6 +655,11 @@ namespace
 
             "No --sus: opens the song select screen (scans --charts, then charts/ next\n"
             "to the exe, then the charts/ of the parent folder).\n"
+            "--sonolus <chart>: play a Sonolus chart directly - a Next-SEKAI/NextRUSH+\n"
+            "          LevelData (.json/.json.gz/.nsld), a .scp/.nxsp/.oskp package, or\n"
+            "          an OpenSekai package folder (manifest.json + score.json). Same\n"
+            "          as dropping one into the window. Lossy conversion notes: see\n"
+            "          SONOLUS-COMPAT.md.\n"
             "--filler: seconds of silence at the head of the BGM (auto-detected when\n"
             "          omitted). --offset: manual fine tune in seconds.\n"
             "--auto: autoplay preview for this run only (the saved setting is not\n"
@@ -879,15 +887,47 @@ namespace
         s_hitPublishCursor = 0;
         core_api::clearHitNotes();
 
-        const std::string susText = readFile(entry.susPath);
-        if (susText.empty()) {
-            error = "cannot read chart: " + entry.susPath;
-            return false;
+        // Sonolus 导入的谱面（SONOLUS-COMPAT.md）：LevelData 在导入时已经转成
+        // SUS 文本，OpenSekai 曲包则把 score.json 直接交给核心解析
+        // （core/native/src/custom_score_json.h）。两条路都不碰磁盘上的 .sus，
+        // 后面的流程完全一样。
+        std::string susText;
+        std::string scoreJson;
+        if (entry.sonolus) {
+            platform::sonolus::Chart imported;
+            std::string importError;
+            if (!platform::sonolus::read(entry.susPath, imported, importError)) {
+                error = "Sonolus import failed: " + importError + " (" + entry.susPath + ")";
+                return false;
+            }
+            susText = imported.susText;
+            scoreJson = imported.scoreJson;
+            platform::logf(platform::LogPlay, "[sonolus] %s: %s\n", entry.susPath.c_str(),
+                platform::sonolus::summary(imported).c_str());
+            std::fflush(stdout);
+        } else {
+            susText = readFile(entry.susPath);
+            if (susText.empty()) {
+                error = "cannot read chart: " + entry.susPath;
+                return false;
+            }
         }
 
-        const double waveOffset = core_api::readWaveOffset(susText);
-        if (!core_api::loadSusTextPrecise(susText.c_str(), waveOffset * 1000.0)) {
-            error = std::string("SUS parse failed: ") + core_api::getLastError();
+        double waveOffset = 0.0;
+        bool loaded = false;
+        if (!scoreJson.empty()) {
+            loaded = core_api::loadCustomScoreJsonTextPrecise(scoreJson.c_str(), 0.0);
+            if (!loaded) {
+                error = std::string("score.json parse failed: ") + core_api::getLastError();
+            }
+        } else {
+            waveOffset = core_api::readWaveOffset(susText);
+            loaded = core_api::loadSusTextPrecise(susText.c_str(), waveOffset * 1000.0);
+            if (!loaded) {
+                error = std::string("SUS parse failed: ") + core_api::getLastError();
+            }
+        }
+        if (!loaded) {
             return false;
         }
         core_api::setPreviewConfig(0, 1, 1, 1, 0, 0, noteSpeed, 1.0f, 0.6f, 0.0f, 1.0f, 0.85f);
@@ -1358,6 +1398,9 @@ int main(int argc, char** argv)
     }
 #endif
     std::string susPath;
+    // --sonolus <path>: 直接开一张 Sonolus 谱面（LevelData / .scp / .oskp /
+    // OpenSekai 曲包目录），不经过 charts/ 扫描。和 --sus 同一个位置。
+    std::string sonolusPath;
     std::string bgmPath;
     std::string chartsDir;
     std::string coverPath;
@@ -1489,6 +1532,10 @@ int main(int argc, char** argv)
         const std::string arg = utf8Argv[i];
         if (arg == "--sus" && i + 1 < utf8Argc) {
             susPath = utf8Argv[++i];
+        } else if (arg == "--sonolus" && i + 1 < utf8Argc) {
+            // Sonolus 谱面：LevelData（.json/.nsld/.scp/.oskp）或 OpenSekai 曲包
+            // 目录。导入规则见 SONOLUS-COMPAT.md。
+            sonolusPath = utf8Argv[++i];
         } else if (arg == "--bgm" && i + 1 < utf8Argc) {
             bgmPath = utf8Argv[++i];
         } else if (arg == "--charts" && i + 1 < utf8Argc) {
@@ -3356,7 +3403,7 @@ int main(int argc, char** argv)
     // would fall back to the plate.
     bool mvFrameCaughtUp = false;
 
-    AppState state = susPath.empty() ? AppState::Select : AppState::Play;
+    AppState state = (susPath.empty() && sonolusPath.empty()) ? AppState::Select : AppState::Play;
     Session session;
     // 窗口标题。跟着两样东西走：当前用户，和正在打的那首曲子。
     //   * 用户：设置 > 账户 随时能切 / 改名，标题停在启动时那个名字是"切了档案"在
@@ -3448,10 +3495,26 @@ int main(int argc, char** argv)
     };
     if (state == AppState::Play) {
         game::ChartEntry entry;
-        entry.susPath = susPath;
-        entry.bgmPath = bgmPath;
-        entry.coverPath = coverPath;
-        game::resolveSidecars(entry); // picks up 0075.mp3 / jacket next to the chart
+        if (!sonolusPath.empty()) {
+            // --sonolus：导入结果自己带 bgm / 曲绘 / 元数据，--bgm / --cover 仍然
+            // 可以覆盖（和无损谱面的命令行习惯一致）。
+            std::string importError;
+            if (!game::sonolusChartEntry(sonolusPath, entry, importError)) {
+                std::fprintf(stderr, "Sonolus import failed: %s\n", importError.c_str());
+                return 1;
+            }
+            if (!bgmPath.empty()) {
+                entry.bgmPath = bgmPath;
+            }
+            if (!coverPath.empty()) {
+                entry.coverPath = coverPath;
+            }
+        } else {
+            entry.susPath = susPath;
+            entry.bgmPath = bgmPath;
+            entry.coverPath = coverPath;
+            game::resolveSidecars(entry); // picks up 0075.mp3 / jacket next to the chart
+        }
         if (!startSession(session, entry, renderer, audio, judgement, noteSpeed, error)) {
             std::fprintf(stderr, "%s\n", error.c_str());
             return 1;
@@ -8157,8 +8220,19 @@ int main(int argc, char** argv)
     // 比"拖了没反应"麻烦得多。
     auto startDroppedChart = [&](const std::string& path, const char* how) -> bool {
         game::ChartEntry entry;
-        entry.susPath = path;
-        game::resolveSidecars(entry); // 旁边的同名 mp3 / 曲绘自己认
+        if (platform::sonolus::isChartPath(path) || platform::sonolus::isJsonPath(path)) {
+            // Sonolus 谱面：元数据（曲名 / 难度 / 包内音频）来自导入结果。
+            std::string importError;
+            if (!game::sonolusChartEntry(path, entry, importError)) {
+                std::fprintf(stderr, "Sonolus import failed: %s\n", importError.c_str());
+                std::printf("[%s] import failed: %s\n", how, path.c_str());
+                std::fflush(stdout);
+                return false;
+            }
+        } else {
+            entry.susPath = path;
+            game::resolveSidecars(entry); // 旁边的同名 mp3 / 曲绘自己认
+        }
         if (!startSession(session, entry, renderer, audio, judgement, noteSpeed, error)) {
             std::fprintf(stderr, "%s\n", error.c_str());
             reportLoadFailure(entry);
@@ -8658,8 +8732,10 @@ int main(int argc, char** argv)
                         return t[0] == '.' && (t[1] == 's' || t[1] == 'S')
                             && (t[2] == 'u' || t[2] == 'U') && (t[3] == 's' || t[3] == 'S');
                     };
-                    if (!endsWithSus(dropped)) {
-                        platform::logf(platform::LogInput, "[drop] ignored (not a .sus): %s\n", dropped.c_str());
+                    if (!endsWithSus(dropped) && !platform::sonolus::isChartPath(dropped)
+                        && !platform::sonolus::isJsonPath(dropped)) {
+                        platform::logf(platform::LogInput, "[drop] ignored (not a .sus / sonolus chart): %s\n",
+                            dropped.c_str());
                         std::fflush(stdout);
                     } else if (state != AppState::Select) {
                         platform::logf(platform::LogInput, "[drop] ignored (only the song list takes a drop): %s\n",

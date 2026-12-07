@@ -1,6 +1,7 @@
 // CppSekai - song select screen (see SongSelect.hpp).
 #include "SongSelect.hpp"
 #include "platform/Log.hpp"
+#include "platform/SonolusImport.hpp"
 
 #include "Hud.hpp"
 #include "DecideBurst.hpp"
@@ -1866,6 +1867,14 @@ std::vector<ChartEntry> scanChartFolder(const std::string& dir)
         entries.push_back(item);
     }
 
+    // Sonolus 谱面（charts/sonolus/** + 根目录下的 .nsld/.scp/.oskp）。放在排序
+    // 之前，这样两种来源在列表里是同一份顺序，不会"导入的永远排在最后"。
+    {
+        std::vector<ChartEntry> imported = scanSonolusFolder(dir);
+        entries.insert(entries.end(), std::make_move_iterator(imported.begin()),
+            std::make_move_iterator(imported.end()));
+    }
+
     std::sort(entries.begin(), entries.end(), [](const ChartEntry& a, const ChartEntry& b) {
         const std::string left = a.title.empty() ? a.displayName : a.title;
         const std::string right = b.title.empty() ? b.displayName : b.title;
@@ -1895,6 +1904,182 @@ std::vector<ChartEntry> scanChartFolder(const std::string& dir)
     }
     return entries;
 }
+
+// ---------------------------------------------------------------------------
+// Sonolus 谱面（SONOLUS-COMPAT.md）
+//
+// 扫两个来源：
+//   * `charts/sonolus/**` —— LevelData（.json / .json.gz / .nsld）、Sonolus 曲包
+//     （.scp / .nxsp / .oskp）、以及 OpenSekai 曲包目录（含 score.json）。
+//   * 整个谱面根目录下的 .nsld / .scp / .nxsp / .oskp —— 这几个扩展名不会和
+//     .sus 的 sidecar（同名 .json）撞车，所以放在哪都能认。
+//
+// 纯 `.json` **只**在 `sonolus/` 子树里才当谱面看：谱面根目录下的 .json 是
+// sidecar（曲名 / 作曲 / fillerSec），把它当 LevelData 试一遍等于每张谱多开一次
+// 文件，而且报错信息会淹掉真正的谱面。
+// ---------------------------------------------------------------------------
+namespace
+{
+    // rel 里有没有一段叫 sonolus（大小写不敏感）。
+    bool isUnderSonolusDir(const std::string& rel)
+    {
+        const std::string lower = toLower(rel);
+        constexpr std::size_t kLen = 7; // "sonolus"
+        std::size_t pos = 0;
+        while ((pos = lower.find("sonolus", pos)) != std::string::npos) {
+            const bool leftOk = pos == 0 || lower[pos - 1] == '\\' || lower[pos - 1] == '/';
+            const std::size_t end = pos + kLen;
+            const bool rightOk = end >= lower.size() || lower[end] == '\\' || lower[end] == '/';
+            if (leftOk && rightOk) {
+                return true;
+            }
+            pos = end;
+        }
+        return false;
+    }
+}
+
+bool sonolusChartEntry(const std::string& path, ChartEntry& entry, std::string& error)
+{
+    platform::sonolus::Chart chart;
+    if (!platform::sonolus::read(path, chart, error)) {
+        return false;
+    }
+    entry = ChartEntry{};
+    entry.susPath = path;
+    entry.sonolus = true;
+    entry.sonolusFamily = chart.family;
+    entry.title = chart.title;
+    entry.artist = chart.artist;
+    entry.composer = chart.artist;   // manifest 的 composer
+    entry.arranger = chart.designer; // manifest 的 arranger
+    entry.vocal = chart.vocal;
+    entry.level = chart.level;
+    entry.bgmPath = chart.bgmPath;
+    entry.coverPath = chart.coverPath;
+    entry.audioStartSec = chart.fillerSec;
+    if (!chart.difficulty.empty()) {
+        entry.difficulty = difficultyFromNumber(chart.difficulty);
+        if (entry.difficulty.empty()) {
+            entry.difficulty = toUpper(chart.difficulty);
+        }
+    }
+    const fs::path source = toFsPath(path);
+    // `score.json` / `foo.score.json` 的 stem 是 "score" / "foo.score"：拿它当曲名
+    // 就是 "score" 三个字母，所以这种文件名改用上一级目录名（OpenSekai 曲包目录
+    // 就是以曲名命名的）。
+    std::string stem = fromFsPath(source.stem());
+    if (stem == "score" || (stem.size() > 6 && stem.compare(stem.size() - 6, 6, ".score") == 0)) {
+        const std::string parent = fromFsPath(source.parent_path().filename());
+        if (!parent.empty()) {
+            stem = parent;
+        }
+    }
+    entry.musicId = musicIdFromStem(stem);
+    entry.mvMask = musicMvMask(entry.musicId);
+    entry.newlyWritten = musicIsNewlyWritten(entry.musicId);
+
+    // P4：一行降级说明，只写真的丢了东西的情况 —— 每张谱都挂一句"可能已降级"
+    // 等于没有提示。太长的话手机面板那 150px 也放不下。
+    std::string note;
+    if (chart.hasTimeScale) {
+        note = "变速已降级";
+    }
+    if (chart.dropped > 0) {
+        if (!note.empty()) {
+            note += " · ";
+        }
+        note += "丢弃 " + std::to_string(chart.dropped) + " 音符";
+    }
+    entry.sonolusNote = std::move(note);
+    platform::logf(platform::LogSelect, "[sonolus] %s: %s\n", path.c_str(),
+        platform::sonolus::summary(chart).c_str());
+    std::fflush(stdout);
+    entry.displayName = entry.title.empty() ? prettyFileName(stem) : entry.title;
+
+    // 和 .sus 走同一套兜底：曲名 / 作曲 / 曲绘 / 音频都能从旁边的文件补。
+    resolveSidecars(entry);
+    // 社区谱面绝大多数是 MASTER，而且文件名常常不带难度；不给默认值的话这张谱
+    // 在手机面板上没有任何难度按钮可按（diffIndexOf("") = -1），等于不可选。
+    if (entry.difficulty.empty()) {
+        entry.difficulty = "MASTER";
+    }
+    entry.displayName = entry.title.empty() ? entry.displayName : entry.title;
+    return true;
+}
+
+std::vector<ChartEntry> scanSonolusFolder(const std::string& dir)
+{
+    std::vector<ChartEntry> entries;
+    std::error_code ec;
+    const fs::path root = toFsPath(dir);
+    if (dir.empty() || !fs::is_directory(root, ec)) {
+        return entries;
+    }
+    std::set<std::string> seen;
+    int failed = 0;
+    for (auto it = fs::recursive_directory_iterator(root, ec); it != fs::recursive_directory_iterator(); ++it) {
+        const fs::path path = it->path();
+        if (it->is_directory(ec)) {
+            const std::string name = fromFsPath(path.filename());
+            // 解包出来的音频 / 曲绘目录，别往下走。
+            if (name == ".imported") {
+                it.disable_recursion_pending();
+                continue;
+            }
+            // OpenSekai 曲包：一个目录 = 一张谱，里面的 score.json 不再单独列。
+            if (fs::exists(path / "score.json", ec)) {
+                it.disable_recursion_pending();
+                const std::string key = fromFsPath(path);
+                if (seen.insert(key).second) {
+                    ChartEntry entry;
+                    std::string error;
+                    if (sonolusChartEntry(key, entry, error)) {
+                        entries.push_back(std::move(entry));
+                    } else {
+                        ++failed;
+                        platform::logf(platform::LogSelect, "[sonolus] %s: %s\n", key.c_str(), error.c_str());
+                    }
+                }
+            }
+            continue;
+        }
+        if (!it->is_regular_file(ec)) {
+            continue;
+        }
+        const std::string name = fromFsPath(path.filename());
+        if (name == "manifest.json" || name == "score.json") {
+            continue; // 曲包的一部分，已经整包收过了
+        }
+        bool wanted = platform::sonolus::isChartPath(name);
+        if (!wanted && platform::sonolus::isJsonPath(name)) {
+            const std::string rel = fromFsPath(fs::relative(path, root, ec));
+            wanted = !ec && isUnderSonolusDir(rel);
+        }
+        if (!wanted) {
+            continue;
+        }
+        const std::string key = fromFsPath(path);
+        if (!seen.insert(key).second) {
+            continue;
+        }
+        ChartEntry entry;
+        std::string error;
+        if (sonolusChartEntry(key, entry, error)) {
+            entries.push_back(std::move(entry));
+        } else {
+            ++failed;
+            platform::logf(platform::LogSelect, "[sonolus] %s: %s\n", key.c_str(), error.c_str());
+        }
+    }
+    if (!entries.empty() || failed > 0) {
+        platform::logf(platform::LogSelect, "[sonolus] %d chart(s) imported, %d failed\n",
+            static_cast<int>(entries.size()), failed);
+        std::fflush(stdout);
+    }
+    return entries;
+}
+
 // ---------------------------------------------------------------------------
 // pjsk-style song select: left song list + right phone panel with difficulty
 // buttons. Drawn with raw ImDrawList in a 1080p virtual layout scaled by the
@@ -7756,6 +7941,25 @@ int drawSongSelect(platform::Renderer& renderer, const std::vector<ChartEntry>& 
                 avail ? IM_COL32(255, 255, 255, 255) : IM_COL32(150, 150, 170, 255),
                 kDiffNames[d]);
             dx += dcD + dcGap;
+        }
+
+        // P4：Sonolus 导入标记（SONOLUS-COMPAT.md）。原作没有这个控件 —— 它是
+        // "这张谱不是官方 SUS / 是社区曲包，转换时有东西降级了"的唯一可见提示。
+        // 位置选在 確定 左边那块空白（手机局部 81.7..245 x 807..903），标题行、
+        // 歌手行和难度牌都不动。完整说明在 [sonolus] 日志里。
+        if (item.sonolus) {
+            const float bw = 150.0f * ps;
+            const float bh = 34.0f * ps;
+            const ImVec2 b0(PX(81.7f), PY(812.0f));
+            dl->AddRectFilled(b0, ImVec2(b0.x + bw, b0.y + bh), IM_COL32(108, 74, 190, 215), bh * 0.5f);
+            dl->AddRect(b0, ImVec2(b0.x + bw, b0.y + bh), IM_COL32(186, 158, 255, 235), bh * 0.5f);
+            addTextCentered(dl, body, 18.0f * ps, ImVec2(b0.x + bw * 0.5f, b0.y + bh * 0.5f),
+                IM_COL32(255, 255, 255, 255), "SONOLUS");
+            if (!item.sonolusNote.empty()) {
+                const std::string note = ellipsize(body, 17.0f * ps, item.sonolusNote, bw);
+                addTextLeft(dl, body, 17.0f * ps, ImVec2(b0.x, PY(866.0f)),
+                    IM_COL32(255, 214, 120, 255), note.c_str());
+            }
         }
 
         // 确定 button (mint capsule, drawn by hand so it tilts with the phone).

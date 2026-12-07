@@ -21,6 +21,9 @@ void resize(int width, int height, float dpr);
 // (metadata only); the actual audio offset is applied by the audio engine.
 bool loadSusTextPrecise(const char* susText, double normalizedOffsetMs);
 bool loadSusText(const std::string& susText, int normalizedOffsetMs);
+// PJSK score-maker JSON (OpenSekai 曲包的 score.json). The core parses this
+// format itself (core/native/src/custom_score_json.h) - no SUS in between.
+bool loadCustomScoreJsonTextPrecise(const char* jsonText, double normalizedOffsetMs);
 const char* getLastError();
 
 void setPreviewConfig(

@@ -73,12 +73,15 @@ CppSekai：Project SEKAI 风格 SUS 谱面 Windows 原生游玩器。
   **格 224×224 / 间距 40 / 左内边距 30 / 3 列**、格距 264、池 **18 格**、选中外框 **268**；
   枚举 `MusicListViewMode{List=0,Grid=1}`，切换是**两个容器整体 SetActive**。
   示意图 [`docs/select-viewmode.png`](docs/select-viewmode.png)。**做封面视图先看这篇。**
-- `SONOLUS-COMPAT.md` —— **Sonolus 谱面兼容方案（2026-12-06）**：`Next-SEKAI` /
-  `NextRUSH+` 的 LevelData 怎么转成 SUS（`lane/size → sus_lane 2..13 / width`、
+- `SONOLUS-COMPAT.md` —— **Sonolus 谱面兼容（2026-12-06 方案 / 2026-12-07 接进游戏）**：
+  `Next-SEKAI` / `NextRUSH+` 的 LevelData 怎么转成 SUS（`lane/size → sus_lane 2..13 / width`、
   `#BEAT → tick 480`、`Connector` 重建 slide、`#TIMESCALE_*` 只影响滚动不影响判定），
   以及**哪些东西是故意丢的**（Damage/Fake/Skill/guide/曲线）。附
-  `OpenSekai` 的 `score.json` ≈ PJSK 内部 score-maker 格式、能直接走 `pjsk` 转换，
-  比 LevelData 简单一个量级。工具 `.workbuddy/tools/sonolus2sus.py`。
+  `OpenSekai` 的 `score.json` ≈ PJSK 内部 score-maker 格式 —— **核心本来就带解析器**
+  （`core/native/src/custom_score_json.h`），所以走 `loadCustomScoreJsonTextPrecise`，不转 SUS。
+  落地在 `platform/SonolusImport.cpp`（+ 手写的 `platform/Inflate.cpp`：gzip/zip 不引 zlib）、
+  选曲 `charts/sonolus/**`、`--sonolus <path>`、拖放、P4 的 `SONOLUS` 徽章。
+  工具 `.workbuddy/tools/sonolus2sus.py`（C++ 版和它逐字节一致）。
   **接 Sonolus 谱面 / 改转换规则前先看这篇。**
 - `FINAL-CONFIRM.md` —— **最终确认页（703）的逐节点实测（2026-11-22）**：每个零件的
   1920×1080 绝对矩形、sprite、`m_Type`、`m_Color`、字号，全部抄自 `final703.txt` +
@@ -253,6 +256,10 @@ platform/                         # 平台层（本项目新增）
                 # 自动检测 BGM 开头静音填充（官服 mp3 有 ~9s，musics.json 的 fillerSec）
   SystemMedia.* # SMTC（系统媒体传输控件，手写 WinRT vtable）+ ITaskbarList3 任务栏进度条
   CoreApi.cpp   # core_api.hpp 的 C++ 包装 + #WAVEOFFSET 文本扫描
+  SonolusImport.* # Sonolus 谱面导入（SONOLUS-COMPAT.md）：LevelData（.json/.nsld/.scp/.oskp）
+                # → 内存 SUS 字符串；OpenSekai 的 score.json 原样交给核心的
+                # custom_score_json 解析器。按 路径+大小+mtime 缓存，解包出的音频/曲绘落在
+                # 包旁边的 .imported/。Inflate.* 是手写的 gzip/DEFLATE 解码器（不引 zlib）。
 game/Judgement.*  # 判定引擎（本项目新增，判定逻辑都在这）
                   # hold 尾判：谱面核心在长条结束时间会额外发一个普通 tap/flick/trace 事件
                   # （kind 0/1/2/3，即 SUS 的 NoteType::HoldEnd），load() 里把它按「同时间同轨道

@@ -12,6 +12,7 @@ extern "C"
     void resize(int, int, float);
     int loadSusText(const char*, int);
     int loadSusTextPrecise(const char*, double);
+    int loadCustomScoreJsonTextPrecise(const char*, double);
     const char* getLastError(void);
     void setPreviewConfig(int, int, int, int, int, int, float, float, float, float, float, float);
     int render(float);
@@ -58,6 +59,11 @@ bool loadSusTextPrecise(const char* susText, double normalizedOffsetMs)
 bool loadSusText(const std::string& susText, int normalizedOffsetMs)
 {
     return ::loadSusText(susText.c_str(), normalizedOffsetMs) != 0;
+}
+
+bool loadCustomScoreJsonTextPrecise(const char* jsonText, double normalizedOffsetMs)
+{
+    return ::loadCustomScoreJsonTextPrecise(jsonText, normalizedOffsetMs) != 0;
 }
 
 const char* getLastError()
