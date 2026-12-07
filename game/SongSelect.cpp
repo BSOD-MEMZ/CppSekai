@@ -2016,6 +2016,10 @@ std::vector<ChartEntry> scanSonolusFolder(const std::string& dir)
     if (dir.empty() || !fs::is_directory(root, ec)) {
         return entries;
     }
+    // 每次重扫都丢掉导入缓存：文件靠 size+mtime 能认出来，但曲包目录里的
+    // score.json 改了内容时目录的 mtime 不变（Windows 只在新删条目时才动），
+    // 不清一次就永远读旧谱。扫描本身会把缓存重新填满，开局那次仍然命中。
+    platform::sonolus::clearCache();
     std::set<std::string> seen;
     int failed = 0;
     for (auto it = fs::recursive_directory_iterator(root, ec); it != fs::recursive_directory_iterator(); ++it) {

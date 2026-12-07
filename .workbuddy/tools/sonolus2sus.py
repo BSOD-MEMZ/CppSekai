@@ -5,6 +5,11 @@
 目标：把 Next-SEKAI（以及同源的 NextRUSH+ / Chart Cyanvas）引擎的 LevelData
 转成 CppSekai 能直接玩的 SUS 文本。这是**有损**转换，规格见 SONOLUS-COMPAT.md。
 
+⚠ 2026-12-07 起游戏本体自己也能导入了（`platform/SonolusImport.cpp`，是这个脚本的
+C++ 移植，输出逐字节一致），选曲界面直接认 `charts/sonolus/**`、`--sonolus <path>`。
+这个脚本仍然有用：**从终端看一眼谱面里有什么**（`--report`）比开游戏快。
+改映射规则时两边要一起改 —— 改动后按 SONOLUS-COMPAT.md §8.3 对一遍。
+
 用法：
     python .workbuddy/tools/sonolus2sus.py level.json -o 0123_master.sus
     python .workbuddy/tools/sonolus2sus.py chart.nsld --report

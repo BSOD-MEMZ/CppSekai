@@ -90,6 +90,25 @@ easy  normal  hard  expert  master
 默认 `build/cppsekai.exe` 的上一级就是仓库根，所以直接把谱面放仓库根的 `charts/` 就行，
 不用手动拷到 `build/`。
 
+### Sonolus / 社区曲包
+
+上面那套 `id4_难度.sus` 只针对官方 SUS。Sonolus 社区谱面（Next-SEKAI /
+NextRUSH+ 的 LevelData、`.scp`/`.oskp` 曲包、OpenSekai 曲包）不用改名、不用转格式，
+放进 `charts/sonolus/` 就会被认出来：
+
+```
+charts/sonolus/任意名字_master.nsld      # Next-SEKAI LevelData（.json/.json.gz/.nsld 都行）
+charts/sonolus/任意名字_master.scp       # Sonolus 曲包（zip）
+charts/sonolus/任意名字/                 # OpenSekai 曲包目录（manifest.json + score.json + 音频/曲绘）
+```
+
+* 文件名里的难度词（`_master` / `_expert` …）能认出来；**认不出来时按 MASTER 算**。
+* `.nsld` / `.scp` / `.nxsp` / `.oskp` 放在 `charts/` 下任意位置都行；**纯 `.json`
+  只有放在 `sonolus/` 里才算谱面**（别处的 `.json` 是元数据 sidecar）。
+* 单张谱也可以直接开：`cppsekai --sonolus <path>`，或者把文件拖进选曲界面。
+* 这是**有损**导入（变速组、曲线长条、guide 会降级/丢弃），细节与原因见
+  [`SONOLUS-COMPAT.md`](SONOLUS-COMPAT.md)；手机面板上那颗 `SONOLUS` 徽章就是提示。
+
 ---
 
 ## 三、查曲目 id
