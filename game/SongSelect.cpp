@@ -1979,11 +1979,16 @@ bool sonolusChartEntry(const std::string& path, ChartEntry& entry, std::string& 
     entry.mvMask = musicMvMask(entry.musicId);
     entry.newlyWritten = musicIsNewlyWritten(entry.musicId);
 
-    // P4：一行降级说明，只写真的丢了东西的情况 —— 每张谱都挂一句"可能已降级"
-    // 等于没有提示。太长的话手机面板那 150px 也放不下。
+    // P4：一行降级说明，只写**真的**丢了东西的情况 —— 每张谱都挂一句"可能已
+    // 降级"等于没有提示。变速（timescale）已经折算成每条音符的 speedRatio，
+    // 不再算降级；这里只剩 skip / hideNotes / 多组近似 / 丢弃音符这几种。
     std::string note;
-    if (chart.hasTimeScale) {
-        note = "变速已降级";
+    for (const std::string& warning : chart.warnings) {
+        if (!note.empty()) {
+            note += " · ";
+            break; // 缎带上放不下第三条，剩下的看 [sonolus] 日志
+        }
+        note += warning;
     }
     if (chart.dropped > 0) {
         if (!note.empty()) {
@@ -7664,25 +7669,49 @@ int drawSongSelect(platform::Renderer& renderer, const std::vector<ChartEntry>& 
         // Background: bg_base_r8_wh (24x24, r8) tinted (0.267, 0.267, 0.4) =
         // #444466, opaque; Text child at x=12, height 40. All offsets scale
         // with the jacket (jh / 376).
+        //
+        // Sonolus 导入的谱面（SONOLUS-COMPAT.md P4）**复用这一条缎带**当来源标记，
+        // 不再另造控件：同一个 bg_base_r8_wh、同一条 x=12 的内边距，只是在上面多
+        // 挂一行 `SONOLUS`，转换真丢了东西时再挂一行降级说明（skip / hideNotes /
+        // 丢弃音符等；变速已经支持了，不算降级）。
+        // 缎带从上往下叠，每行 40.42 高、间隔 4（都按 jh/376 缩放）。
         const std::string collab = musicCollab(group.musicId);
+        std::vector<std::string> ribbons;
+        if (item.sonolus) {
+            ribbons.emplace_back("SONOLUS");
+        }
+        if (!item.sonolusNote.empty()) {
+            ribbons.push_back(item.sonolusNote);
+        }
         if (!collab.empty()) {
+            ribbons.push_back(collab);
+        }
+        if (!ribbons.empty()) {
             const float rs = jh / 376.0f;
             const float rh = 40.42f * rs;
             const float pad = 12.0f * rs;
             const float fs = rh * 0.58f;
-            const ImVec2 ts = body->CalcTextSizeA(fs, FLT_MAX, 0.0f, collab.c_str());
-            const float rw = pad * 2.0f + ts.x;
-            const ImVec2 r0(j0.x - 8.0f * rs, j0.y - 8.0f * rs);
+            // 缎带从曲绘左缘往右长，但不能顶出手机屏幕（曲绘右边到内容区右缘
+            // 还有一截，长文案要在那里截断，否则会盖住 RankBase）。
+            const float maxW = PX(672.0f) - (j0.x - 8.0f * rs);
             const ImU32 ribbonTint = IM_COL32(68, 68, 102, 255);
             const GLuint ribbonTex = badgeTex(renderer, "bg_base_r8_wh");
-            if (ribbonTex != 0) {
-                addNinePatch(dl, ribbonTex, 24, 24, r0, ImVec2(r0.x + rw, r0.y + rh), 8.0f, 8.0f,
-                    rs, ribbonTint);
-            } else {
-                dl->AddRectFilled(r0, ImVec2(r0.x + rw, r0.y + rh), ribbonTint, 8.0f * rs);
+            float ry = j0.y - 8.0f * rs;
+            for (const std::string& text : ribbons) {
+                const std::string label = ellipsize(body, fs, text, maxW - pad * 2.0f);
+                const ImVec2 ts = body->CalcTextSizeA(fs, FLT_MAX, 0.0f, label.c_str());
+                const float rw = pad * 2.0f + ts.x;
+                const ImVec2 r0(j0.x - 8.0f * rs, ry);
+                if (ribbonTex != 0) {
+                    addNinePatch(dl, ribbonTex, 24, 24, r0, ImVec2(r0.x + rw, r0.y + rh), 8.0f, 8.0f,
+                        rs, ribbonTint);
+                } else {
+                    dl->AddRectFilled(r0, ImVec2(r0.x + rw, r0.y + rh), ribbonTint, 8.0f * rs);
+                }
+                dl->AddText(body, fs, ImVec2(r0.x + pad, r0.y + (rh - ts.y) * 0.5f),
+                    IM_COL32(255, 255, 255, 255), label.c_str());
+                ry += rh + 4.0f * rs;
             }
-            dl->AddText(body, fs, ImVec2(r0.x + pad, r0.y + (rh - ts.y) * 0.5f),
-                IM_COL32(255, 255, 255, 255), collab.c_str());
         }
 
         // Title / artist / vocal. Everything below is laid out in flow: the
@@ -7945,25 +7974,6 @@ int drawSongSelect(platform::Renderer& renderer, const std::vector<ChartEntry>& 
                 avail ? IM_COL32(255, 255, 255, 255) : IM_COL32(150, 150, 170, 255),
                 kDiffNames[d]);
             dx += dcD + dcGap;
-        }
-
-        // P4：Sonolus 导入标记（SONOLUS-COMPAT.md）。原作没有这个控件 —— 它是
-        // "这张谱不是官方 SUS / 是社区曲包，转换时有东西降级了"的唯一可见提示。
-        // 位置选在 確定 左边那块空白（手机局部 81.7..245 x 807..903），标题行、
-        // 歌手行和难度牌都不动。完整说明在 [sonolus] 日志里。
-        if (item.sonolus) {
-            const float bw = 150.0f * ps;
-            const float bh = 34.0f * ps;
-            const ImVec2 b0(PX(81.7f), PY(812.0f));
-            dl->AddRectFilled(b0, ImVec2(b0.x + bw, b0.y + bh), IM_COL32(108, 74, 190, 215), bh * 0.5f);
-            dl->AddRect(b0, ImVec2(b0.x + bw, b0.y + bh), IM_COL32(186, 158, 255, 235), bh * 0.5f);
-            addTextCentered(dl, body, 18.0f * ps, ImVec2(b0.x + bw * 0.5f, b0.y + bh * 0.5f),
-                IM_COL32(255, 255, 255, 255), "SONOLUS");
-            if (!item.sonolusNote.empty()) {
-                const std::string note = ellipsize(body, 17.0f * ps, item.sonolusNote, bw);
-                addTextLeft(dl, body, 17.0f * ps, ImVec2(b0.x, PY(866.0f)),
-                    IM_COL32(255, 214, 120, 255), note.c_str());
-            }
         }
 
         // 确定 button (mint capsule, drawn by hand so it tilts with the phone).

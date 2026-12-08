@@ -235,9 +235,14 @@ class Converter:
         self.entities = [Entity(e) for e in data.get("entities") or []]
         self.by_name = {e.name: e for e in self.entities if e.name}
         self.family = detect_family(self.entities)
-        self.notes: list[tuple[int, int, int, int]] = []  # (tick, lane, width, type) -> channel 1
-        self.dirs: list[tuple[int, int, int, int]] = []   # -> channel 5
+        # (tick, lane, width, type, speedRatio) -> channel 1
+        self.notes: list[tuple[int, int, int, int, float]] = []
+        # -> channel 5
+        self.dirs: list[tuple[int, int, int, int, float]] = []
         self.slides: list[list[tuple[int, int, int, int]]] = []  # [(tick, lane, width, celltype)]
+        # 变速：组名 -> [(beat, timescale, skip, ease, hideNotes)]
+        self.groups: dict[str, list[tuple[float, float, float, int, bool]]] = {}
+        self.time_scale_groups = 0
         self.warnings: list[str] = []
         self.counts = {"single": 0, "slide": 0, "slide_points": 0, "dropped": 0}
         self._warned = set()
@@ -272,9 +277,83 @@ class Converter:
     # -- build -----------------------------------------------------------
 
     def build(self):
+        self._collect_time_scales()
         self._collect_bpm()
         self._collect_singles()
         self._collect_slides()
+
+    # -- 变速（timescale，见 SONOLUS-COMPAT.md §10）--------------------------
+    #
+    # 每个 `#TIMESCALE_GROUP` 是一条独立的变速时间轴（`first` 指向第一个
+    # `#TIMESCALE_CHANGE`，每个点用 `next` 串下去），音符用 `#TIMESCALE_GROUP`
+    # 指向自己所属的组。折算成**每条音符自己的 speedRatio**（SUS cell 后面那个
+    # `,倍率`），不写全局 `#TIL00`：TIL 是全局的，会把没挂组的音符一起改掉。
+    def _collect_time_scales(self):
+        non_trivial = 0
+        for e in self.entities:
+            if e.archetype != "#TIMESCALE_GROUP":
+                continue
+            points = []
+            ref = e.ref("first")
+            guard = 0
+            while ref and guard < 4096:
+                guard += 1
+                change = self.by_name.get(ref)
+                if change is None or change.archetype != "#TIMESCALE_CHANGE":
+                    break
+                beat = float(change.num("#BEAT", 0.0))
+                scale = float(change.num("#TIMESCALE", change.num("timeScale", 1.0)))
+                skip = float(change.num("#TIMESCALE_SKIP", 0.0))
+                ease = int(change.num("#TIMESCALE_EASE", 0.0))
+                hide = bool(change.num("hideNotes", 0.0))
+                if not math.isfinite(scale) or scale <= 0:
+                    self.warn("timescale 值非法，已按 1 处理")
+                    scale = 1.0
+                points.append((beat, scale, skip, ease, hide))
+                ref = change.ref("next")
+            points.sort(key=lambda p: p[0])
+            if any(abs(p[1] - 1.0) > 1e-4 for p in points):
+                non_trivial += 1
+            if any(abs(p[2]) > 1e-6 for p in points):
+                self.warn("timescale skip（视觉跳跃）SUS 表达不了，已忽略")
+            if any(p[4] for p in points):
+                self.warn("timescale hideNotes 不支持，那些音符仍会显示")
+            self.groups[e.name] = points
+        if non_trivial > 1:
+            self.warn(f"有 {non_trivial} 个变速组，按音符逐条近似")
+        self.time_scale_groups = non_trivial
+
+    def speed_of(self, e: Entity) -> float:
+        """音符所属变速组在这一刻的速度倍率（没组 = 1.0）。"""
+        group = e.ref("#TIMESCALE_GROUP")
+        points = self.groups.get(group) if group else None
+        if not points:
+            return 1.0
+        beat = float(e.num("#BEAT", 0.0))
+        index = -1
+        for i, p in enumerate(points):
+            if p[0] <= beat + 1e-9:
+                index = i
+            else:
+                break
+        if index < 0:
+            return points[0][1]
+        cur = points[index]
+        if index + 1 >= len(points):
+            return cur[1]
+        nxt = points[index + 1]
+        span = nxt[0] - cur[0]
+        t = min(1.0, max(0.0, (beat - cur[0]) / span)) if span > 1e-9 else 1.0
+        # ease 语义照引擎：0 NONE / 38 IN_STEP 段内保持本点；39 OUT_STEP 直接用
+        # 下一个点；40/41 中点跳变；1..37 平滑档按线性近似。
+        ease = cur[3]
+        if ease in (0, 38):
+            return cur[1]
+        if ease == 39:
+            return nxt[1]
+        if ease in (40, 41):
+            return cur[1] if t < 0.5 else nxt[1]
+        return cur[1] + (nxt[1] - cur[1]) * t
 
     def _collect_bpm(self):
         bpms = []
@@ -314,13 +393,13 @@ class Converter:
             tap_type = 5 if spec["trace"] else 1
             if spec["critical"]:
                 tap_type += 1
-            self.notes.append((self.tick(tick), lane, width, tap_type))
+            self.notes.append((self.tick(tick), lane, width, tap_type, self.speed_of(e)))
             # 注意：LevelData 的 direction 字段是**每个音符都有**（缺省 0），
             # 不能拿它判断是不是 flick —— 只有 archetype 带 Flick 的才是。
             if spec["flick"]:
                 dir_type = _flick_type(e.num("direction"))
                 if dir_type is not None:
-                    self.dirs.append((self.tick(tick), lane, width, dir_type))
+                    self.dirs.append((self.tick(tick), lane, width, dir_type, 1.0))
             self.counts["single"] += 1
 
     def _collect_slides(self):
@@ -415,11 +494,11 @@ class Converter:
             tap_type += 1
         # Release/Tap 的普通尾判不额外写 tap：官方 SUS 里 release 靠 slide type 2
         if first or trace or critical or "Flick" in arch:
-            self.notes.append((tick, lane, width, tap_type))
+            self.notes.append((tick, lane, width, tap_type, self.speed_of(p)))
         if "Flick" in arch:
             dir_type = _flick_type(p.num("direction"))
             if dir_type is not None:
-                self.dirs.append((tick, lane, width, dir_type))
+                self.dirs.append((tick, lane, width, dir_type, 1.0))
 
 
 # ---------------------------------------------------------------------------
@@ -528,17 +607,32 @@ def write_sus(conv: Converter, title: str, artist: str, designer: str,
     return _assemble(conv, lines)
 
 
+def _cell_text(cell_type: int, width: int, speed: float = 1.0) -> str:
+    """SUS cell：`类型+宽度`，变速时追加 `,倍率`。
+
+    ⚠ 倍率后面**必须跟一个空格**：核心读倍率时一直读到空白或逗号为止，而 cell
+    是两字符紧挨着写的 —— `12,2` 后面紧跟下一格的 `00` 会被读成 200。
+    通道 3（slide）上不写倍率：核心按 (tick,lane,width) 把倍率记在音符上，
+    长条的子和中继都沿用它父节点（头）的值，往 slide cell 上写会让核心报
+    "Invalid hold note"（实测）。
+    """
+    text = f"{cell_type}{_b36(width)}"
+    if abs(speed - 1.0) > 1e-4:
+        text += f",{speed:.4g} "
+    return text
+
+
 def _assemble(conv: Converter, lines: list[str]) -> str:
     # 按 (小节, 通道前缀 + lane [+ slide 通道]) 归组
     tap_entries: dict[tuple[int, str], list[tuple[int, str]]] = {}
-    for tick, lane, width, tap_type in conv.notes:
+    for tick, lane, width, tap_type, speed in conv.notes:
         m, _ = divmod(tick, MEASURE_TICKS)
-        tap_entries.setdefault((m, f"1{_b36(lane)}"), []).append((tick, f"{tap_type}{_b36(width)}"))
+        tap_entries.setdefault((m, f"1{_b36(lane)}"), []).append((tick, _cell_text(tap_type, width, speed)))
 
     dir_entries: dict[tuple[int, str], list[tuple[int, str]]] = {}
-    for tick, lane, width, dir_type in conv.dirs:
+    for tick, lane, width, dir_type, speed in conv.dirs:
         m, off = divmod(tick, MEASURE_TICKS)
-        dir_entries.setdefault((m, f"5{_b36(lane)}"), []).append((tick, f"{dir_type}{_b36(width)}"))
+        dir_entries.setdefault((m, f"5{_b36(lane)}"), []).append((tick, _cell_text(dir_type, width, speed)))
 
     channels = _assign_slide_channels(conv.slides)
     slide_entries: dict[tuple[int, str], list[tuple[int, str]]] = {}
@@ -604,6 +698,7 @@ def main(argv=None) -> int:
         print(f"slides      : {conv.counts['slide']} ({conv.counts['slide_points']} points)")
         print(f"dropped     : {conv.counts['dropped']}")
         print(f"bpm changes : {len(conv.bpms)}")
+        print(f"timescale   : {conv.time_scale_groups} group(s) -> per-note speedRatio")
         for w in conv.warnings:
             print(f"  warning: {w}")
     print(f"wrote {out} ({len(text)} chars)")

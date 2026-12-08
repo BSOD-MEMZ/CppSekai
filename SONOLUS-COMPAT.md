@@ -59,7 +59,7 @@ CppSekai 等于重写一个 Sonolus 客户端，和"6.9MB、老赛扬能跑"的�
 | 曲包 | 文件名约定 | Sonolus server / `.scp` | `.oskp` / zip | `.oskp` / zip |
 | 时间 | SUS tick（480/拍） | `#BEAT`（浮点拍） | `ticks` | 同左 |
 | 轨道 | SUS lane 2..13 | `lane` 浮点 + `size` 半宽 | `laneStart` / `laneEnd` 整数 | 同左 |
-| 变速 | 无（只有 TIL 视觉） | `#TIMESCALE_GROUP` | `speedRatio` | 同左 |
+| 变速 | 每音符 `,speedRatio`（= SUS 的写法） | `#TIMESCALE_GROUP` | `speedRatio` | 同左 |
 | 曲线长条 | 无 | `Connector` + `ease` | `noteLineType` | 同左 |
 
 ---
@@ -93,7 +93,7 @@ CppSekai 等于重写一个 Sonolus 客户端，和"6.9MB、老赛扬能跑"的�
 | 实体 | 处理 |
 |---|---|
 | `#BPM_CHANGE`（`#BEAT`, `#BPM`） | → `#BPMxx` + `#mmm08` |
-| `#TIMESCALE_GROUP` / `#TIMESCALE_CHANGE` | **忽略**（只影响滚动速度，不影响判定时间） |
+| `#TIMESCALE_GROUP` / `#TIMESCALE_CHANGE` | **折算成每条音符的 `,speedRatio`**（§10）；只影响滚动速度，不影响判定时间 |
 | `TimeScaleGroup` / `TimeScaleChange`（Cyanvas） | 同上 |
 | `Skill` / `FeverChance` / `FeverStart` | 丢弃（CppSekai 没有技能系统） |
 | `Initialization` / `Stage` / `CameraChange` / `Stage*` | 忽略；`elevation ≠ 0` / 动态舞台**拒绝**（当前转换器只警告） |
@@ -151,17 +151,23 @@ python .workbuddy/tools/sonolus2sus.py song.oskp -o out.sus
 4. **BPM**：按值去重分配 `#BPM01..`，再按小节用 gcd 决定细分写 `#mmm08`。
 5. **强度/位置**：`tick = round(beat * 480)`；每小节按所有音符 offset 的 gcd
    决定 cell 数（和官方写法的 gcd 一致），非 16 分音符不会丢。
+6. **变速**：timescale 组折算成每条音符的 `,speedRatio`（见 §10）。
 
 ### 有损清单（转换器会打 warning）
 
-1. **变速组**：标记忽略。判定时间正确，但整张谱匀速滚动（原引擎会加速/减速）。
-2. **曲线 / 跨轨长条**：slide 通道能表达跨轨，但曲线会变成点之间的直线。
-3. **DamageNote / Fake\***：直接丢弃。
-4. **AnchorNote**：写 type 5，不参与判定（它本来就不判）。
-5. **Skill / Fever**：丢弃（CppSekai 没有技能系统）。
-6. **超出 12 轨的 lane**：夹到 2..13。
-7. **guide / SimLine**：丢弃（纯装饰）。
-8. **动态舞台 / elevation**：当前只警告，音符仍按平面转。
+1. **`#TIMESCALE_SKIP`（视觉跳跃）**：SUS 没有"音符在屏幕上瞬移"这个概念，
+   忽略。判定时间不受影响。
+2. **`hideNotes`**：组里"整段隐藏音符"的玩法不支持，音符照常显示。
+3. **曲线 / 跨轨长条**：slide 通道能表达跨轨，但曲线会变成点之间的直线。
+4. **DamageNote / Fake\***：直接丢弃。
+5. **AnchorNote**：写 type 5，不参与判定（它本来就不判）。
+6. **Skill / Fever**：丢弃（CppSekai 没有技能系统）。
+7. **超出 12 轨的 lane**：夹到 2..13。
+8. **guide / SimLine**：丢弃（纯装饰）。
+9. **动态舞台 / elevation**：当前只警告，音符仍按平面转。
+
+> **变速（timescale）已经不在这张表里** —— 2026-12-08 起按音符写成 SUS 的
+> `,speedRatio`，滚动快慢和原引擎一致（§10）。
 
 ---
 
@@ -275,7 +281,7 @@ atlas 除了 `score.json`，还支持 `chartFormat: "next-rush"` 的原生 Level
 | **P1** | `sonolus2sus.py` 的 C++ 移植：LevelData（含 gzip / zip）→ 内存 SUS 字符串 → `loadSusTextPrecise` | `platform/SonolusImport.cpp`（+ `platform/Inflate.cpp`） |
 | **P2** | 选曲界面扫 `charts/sonolus/**`、`--sonolus <path>`、拖放、`.scp`/`.nxsp`/`.oskp` 解包（音频 / 曲绘落到 `.imported/`） | `game/SongSelect.cpp`、`main.cpp` |
 | **P3** | OpenSekai / PJSK `score.json` 直读，**不转 SUS**：核心自带 `custom_score_json` 解析器，走 `loadCustomScoreJsonTextPrecise` | `platform/SonolusImport.cpp` + `core_api` |
-| **P4** | 手机面板上 `SONOLUS` 徽章（確定 左边），真的丢了东西才加一行琥珀色小字（`变速已降级` / `丢弃 N 音符`） | `game/SongSelect.cpp` |
+| **P4** | 手机面板曲绘**左上角那条出处缎带**（原作 `Collaboration` 节点，`bg_base_r8_wh`）上多挂一行 `SONOLUS`，真的丢了东西时再挂一行说明（skip / hideNotes / 丢弃音符）。**不另造控件** | `game/SongSelect.cpp` |
 
 ### 8.1 认哪些文件
 
@@ -315,7 +321,7 @@ build/cppsekai.exe --sonolus level.json --dump-events 3 --screenshot shots/a.png
 
 # 2) 游戏内（无头）
 build/cppsekai.exe --sonolus song.nsld --dump-events 5 --screenshot shots/play.png --screenshot-time 8
-build/cppsekai.exe --screenshot shots/select.png --screenshot-time 1.5   # 看 SONOLUS 徽章
+build/cppsekai.exe --screenshot shots/select.png --screenshot-time 1.5   # 看曲绘左上角的 SONOLUS 缎带
 ```
 
 2026-12-07 实测（`0001_master.sus` → `rg-converters` → Next-SEKAI LevelData）：
@@ -341,7 +347,78 @@ build/cppsekai.exe --screenshot shots/select.png --screenshot-time 1.5   # 看 S
 
 ---
 
-## 9. 参考
+## 10. 变速（timescale）怎么实现的（2026-12-08）
+
+Next-SEKAI 的变速**只改滚动速度，不改判定时间**：每个音符挂在一个
+`#TIMESCALE_GROUP` 上，组里是一串 `#TIMESCALE_CHANGE`（`first` 指向第一个，
+每个点用 `next` 串下去），每个点给一个速度倍率 `#TIMESCALE`，`#TIMESCALE_EASE`
+决定它到下一个点之间是突变还是渐变。引擎那边算的是**距离**：
+
+```
+距离 = ∫ timescale dt        （sekai/lib/timescale_math.py: integrate_times）
+```
+
+我们这边的等价物是**每条音符自己的 `speedRatio`**（SUS cell 后面那个
+`,倍率`，核心的 `getEffectiveSpeedRatio` → `noteDuration / ratio`）：在速度
+恒定的那一段里，两边都是"距离 = 速度 × 剩余时间"，完全等价。
+
+### 10.1 为什么是 per-note ratio，不是 `#TIL00`
+
+`#TIL00`（hi-speed）是**全局**的；timescale 是**每组/每音符**的。一张谱里只有
+一部分音符挂在变速组上时（很常见：只有某几段是 2 倍速的噱头），全局 TIL 会把
+其余音符一起改掉。所以按音符写 ratio，多组变速天然互不干扰。
+
+### 10.2 `,ratio` 的写法（有坑）
+
+```
+#00017:12,2 000012,2 
+        ↑↑ ↑   ↑↑
+        音符 倍率(后面必须有空格)
+```
+
+* **倍率后面必须跟一个空格**。核心读倍率时一直读到空白或逗号为止，而 cell 是
+  两字符紧挨着写的 —— `12,2` 后面紧跟下一格的 `00` 会被读成倍率 `200`，音符
+  当场飞出屏幕。官方谱里找不到可参考的写法（`0451/0577/0727` 的逗号全在
+  `#TIL00` 里），所以按空格分隔。
+* **通道 3（slide）上不写倍率**。核心按 `(tick, lane, width)` 把倍率记在音符
+  上，长条的**子节点**用的是父节点（头）的倍率，所以只要头那条通道 1 的点击
+  带着倍率就够了；往 slide cell 上写会让核心的 hold 组装直接报
+  `Invalid hold note`（实测踩过）。
+* 倍率等于 1 时不写 —— 没变速的谱输出和以前逐字节一致。
+
+### 10.3 ease 的语义（照抄引擎）
+
+| `#TIMESCALE_EASE` | 含义 | 我们的处理 |
+|---|---|---|
+| 0（NONE） | 在点上就切成新值 | 段内恒为**本点**的值 |
+| 38（IN_STEP） | 拉到下一个点才跳 | 同上 |
+| 39（OUT_STEP） | 一开始就是下一个值 | 段内恒为**下一点**的值 |
+| 40 / 41（IN_OUT_STEP / OUT_IN_STEP） | 中点是跳变点 | `t<0.5` 取本点，否则取下一点 |
+| 1..37（平滑档） | 引擎按 ease 曲线积分 | **线性插值**近似（屏幕上看不出差别） |
+
+### 10.4 还没做的
+
+* `#TIMESCALE_SKIP`：那是**位置**跳变（音符在屏幕上瞬移），SUS 没有对应概念，
+  忽略并 warning。判定时间不受影响。
+* `hideNotes`：组里"整段隐藏音符"的玩法不支持，音符照常显示。
+* 多组同时变速：每条音符各拿自己那组的速度，互不干扰；只有"跨过变速点"的
+  音符与引擎的分段积分有极小偏差（引擎逐段积分，我们按命中时刻取值）。
+
+### 10.5 怎么验
+
+```bash
+# 造一张带变速的谱：把 change 的 #TIMESCALE 改成 2，再挂一个 beat 64 的回落点
+python .workbuddy/tools/sonolus2sus.py speed.json -o speed.sus --report
+#   timescale : 1 group(s) -> per-note speedRatio
+#   SUS 里前 16 小节的 cell 变成 `12,2 `，第 17 小节起恢复 `12`
+build/cppsekai.exe --sonolus speed.json --screenshot shots/fast.png --screenshot-time 6 --auto
+#   和原谱同一时刻比：屏幕上同时存在的音符变少、位置更靠近判定线 = 真的加速了
+#   判定事件数必须和原谱完全一致（1194），变速不动判定
+```
+
+---
+
+## 11. 参考
 
 - Sonolus LevelData 规格：<https://wiki.sonolus.com/level-specs/resources/level-data>
 - Next-SEKAI 引擎：<https://github.com/Next-SEKAI/sonolus-next-sekai-engine>

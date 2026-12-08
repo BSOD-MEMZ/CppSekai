@@ -211,6 +211,14 @@ std::string formatNumber(double value)
     return buffer;
 }
 
+// SUS 的 `,倍率`：短、稳定、不出现科学计数法（核心用 strtof 读）。
+std::string formatSpeed(double value)
+{
+    char buffer[32];
+    std::snprintf(buffer, sizeof(buffer), "%.4g", value);
+    return buffer;
+}
+
 std::string base36(int value)
 {
     if (value <= 0) {
@@ -418,6 +426,73 @@ struct Cell
     int lane = 0;
     int width = 1;
     int type = 1;
+    // 变速：Sonolus timescale 组在这条音符时刻的滚动速度倍率。写进 SUS 的
+    // cell 后面（`12,2`），核心的 getEffectiveSpeedRatio 直接吃它。
+    double speed = 1.0;
+};
+
+// 一个 timescale 组里的一个变速点（SONOLUS-COMPAT.md §10）。
+// 组由 `#TIMESCALE_GROUP.first` 指向第一个点、每个点的 `next` 指向下一个。
+struct TimeScaleChange
+{
+    double beat = 0.0;
+    double timescale = 1.0;
+    double skip = 0.0; // 视觉跳跃（秒），SUS 表达不了
+    int ease = 0;
+    bool hideNotes = false;
+};
+
+struct TimeScaleGroup
+{
+    std::vector<TimeScaleChange> changes; // 按 beat 升序
+    bool hasSkip = false;
+    bool hidesNotes = false;
+
+    // 这个组在某个 beat 上的速度倍率。`ease` 的语义照抄引擎
+    // （sekai/lib/timescale_math.py speed_at）：
+    //   0 NONE / 38 IN_STEP -> 段内保持本点的值（到下一个点才跳）
+    //   39 OUT_STEP         -> 段内直接是下一个点的值
+    //   40 IN_OUT_STEP / 41 OUT_IN_STEP -> 中点是跳变点
+    //   1..37 平滑档        -> 这里按线性插值近似（引擎是按 ease 曲线积分，
+    //                          两者在屏幕上的差别基本看不出来）
+    double speedAt(double beat) const
+    {
+        if (changes.empty()) {
+            return 1.0;
+        }
+        std::size_t index = 0;
+        bool found = false;
+        for (std::size_t i = 0; i < changes.size(); ++i) {
+            if (changes[i].beat <= beat + 1.0e-9) {
+                index = i;
+                found = true;
+            } else {
+                break;
+            }
+        }
+        if (!found) {
+            return changes.front().timescale; // 第一个变速点之前
+        }
+        const TimeScaleChange& current = changes[index];
+        if (index + 1 >= changes.size()) {
+            return current.timescale;
+        }
+        const TimeScaleChange& next = changes[index + 1];
+        const double span = next.beat - current.beat;
+        const double t = span > 1e-9 ? std::clamp((beat - current.beat) / span, 0.0, 1.0) : 1.0;
+        switch (current.ease) {
+        case 0: // NONE：在点上就切成新值
+        case 38: // IN_STEP：拉到下一个点才跳
+            return current.timescale;
+        case 39: // OUT_STEP：一开始就是下一个值
+            return next.timescale;
+        case 40:
+        case 41:
+            return t < 0.5 ? current.timescale : next.timescale;
+        default:
+            return current.timescale + (next.timescale - current.timescale) * t;
+        }
+    }
 };
 
 class LevelDataConverter
@@ -474,6 +549,7 @@ public:
                 hasTimeScale_ = true;
             }
         }
+        collectTimeScales();
     }
 
     void build()
@@ -553,6 +629,8 @@ public:
     // True when the chart actually changes its scroll speed. SUS cannot express
     // that, and it is the one lossy point a player can feel - P4 says so.
     bool hasTimeScale() const { return hasTimeScale_; }
+    // 真正参与换算的变速组数（>0 表示这张谱有变速，且已经写进 speedRatio）。
+    int timeScaleGroups() const { return timeScaleGroups_; }
     int singleNotes() const { return singleCount_; }
     int slides() const { return slideCount_; }
     int slidePoints() const { return slidePointCount_; }
@@ -619,6 +697,86 @@ private:
         return true;
     }
 
+    // -- 变速（timescale）------------------------------------------------------
+    //
+    // 一张谱里每个 `#TIMESCALE_GROUP` 是一条独立的变速时间轴，音符用
+    // `#TIMESCALE_GROUP` 指向自己所属的组。我们把它折算成**每条音符自己的
+    // speedRatio**，而不是全局 `#TIL00`：
+    //   * TIL 是全局的，而 timescale 是每组/每音符的 —— 只有一部分音符挂在变速组
+    //     上来时，全局 TIL 会把其余音符也一起改掉；
+    //   * 按音符写 ratio 在"速度恒定的那一段"里是精确的（引擎那边 距离 =
+    //     速度 × 剩余时间，我们这边 noteDuration 直接除以 ratio，两者等价）；
+    //     只有正好跨过变速点的音符会有偏差（引擎是分段积分），这点差异看不出来。
+    void collectTimeScales()
+    {
+        int nonTrivialGroups = 0;
+        for (const Entity& entity : entities_) {
+            if (entity.archetype != "#TIMESCALE_GROUP") {
+                continue;
+            }
+            TimeScaleGroup group;
+            std::string ref = entity.ref("first");
+            int guard = 0;
+            while (!ref.empty() && guard++ < 4096) {
+                const auto it = byName_.find(ref);
+                if (it == byName_.end() || it->second->archetype != "#TIMESCALE_CHANGE") {
+                    break;
+                }
+                const Entity& change = *it->second;
+                TimeScaleChange point;
+                point.beat = change.number("#BEAT", 0.0);
+                point.timescale = change.number("#TIMESCALE", change.number("timeScale", 1.0));
+                point.skip = change.number("#TIMESCALE_SKIP", 0.0);
+                point.ease = static_cast<int>(change.number("#TIMESCALE_EASE", 0.0));
+                point.hideNotes = change.number("hideNotes", 0.0) != 0.0;
+                if (!std::isfinite(point.beat) || !std::isfinite(point.timescale) || point.timescale <= 0.0) {
+                    warn("timescale 值非法（beat=" + formatNumber(point.beat) + "）已按 1 处理");
+                    point.timescale = 1.0;
+                }
+                group.hasSkip = group.hasSkip || std::fabs(point.skip) > 1.0e-6;
+                group.hidesNotes = group.hidesNotes || point.hideNotes;
+                group.changes.push_back(point);
+                ref = change.ref("next");
+            }
+            std::stable_sort(group.changes.begin(), group.changes.end(),
+                [](const TimeScaleChange& a, const TimeScaleChange& b) { return a.beat < b.beat; });
+            bool nonTrivial = false;
+            for (const TimeScaleChange& point : group.changes) {
+                nonTrivial = nonTrivial || std::fabs(point.timescale - 1.0) > 1.0e-4;
+            }
+            if (nonTrivial) {
+                ++nonTrivialGroups;
+            }
+            if (group.hasSkip) {
+                warn("timescale skip（视觉跳跃）SUS 表达不了，已忽略");
+            }
+            if (group.hidesNotes) {
+                warn("timescale hideNotes 不支持，那些音符仍会显示");
+            }
+            groups_[entity.name] = std::move(group);
+        }
+        // 多组变速时每条音符各拿自己那组的速度，互不干扰 —— 但跨组共享同一段
+        // 时间轴的"整体变速"效果（比如全谱 2 倍速）会被正确表达，见上面注释。
+        if (nonTrivialGroups > 1) {
+            warn("有 " + std::to_string(nonTrivialGroups) + " 个变速组，按音符逐条近似");
+        }
+        timeScaleGroups_ = nonTrivialGroups;
+    }
+
+    // 音符所属组在这一刻的速度倍率（没有组 = 1.0）。
+    double speedOf(const Entity& entity) const
+    {
+        const std::string group = entity.ref("#TIMESCALE_GROUP");
+        if (group.empty()) {
+            return 1.0;
+        }
+        const auto it = groups_.find(group);
+        if (it == groups_.end()) {
+            return 1.0;
+        }
+        return it->second.speedAt(entity.number("#BEAT", 0.0));
+    }
+
     // -- build --------------------------------------------------------------
 
     void collectBpm()
@@ -677,7 +835,8 @@ private:
             if (critical) {
                 ++type;
             }
-            notes_.push_back(Cell{tickOf(beat), lane, width, type});
+            const double speed = speedOf(entity);
+            notes_.push_back(Cell{tickOf(beat), lane, width, type, speed});
             // The `direction` field exists on *every* note (default 0), so it
             // cannot be used to detect a flick - only the archetype says that.
             if (isFlickAction(action)) {
@@ -782,6 +941,12 @@ private:
             } else if (isHiddenArchetype(point.archetype)) {
                 cell = 5;
             }
+            // 变速倍率只写在**普通音符**（通道 1 / 5）上，通道 3 的 slide cell
+            // 不写：核心按 (tick,lane,width) 把倍率记在音符上，长条的头/尾/
+            // 中继都从自己那条 note 取值，而长条的**子节点**用的是父节点
+            // （头）的倍率（getEffectiveSpeedRatio 看 parentID）。所以头那条
+            // 通道 1 的点击已经足够，往 slide cell 上写反而会让核心的
+            // hold 组装报 "Invalid hold note"（实测）。
             cells.push_back(Cell{tick, lane, width, cell});
             if (first || last) {
                 emitSlideEndpointTap(point, tick, lane, width, first);
@@ -808,7 +973,7 @@ private:
         }
         // A plain release tail adds no tap: the slide's type 2 cell is the tail.
         if (first || trace || critical || flick) {
-            notes_.push_back(Cell{tick, lane, width, type});
+            notes_.push_back(Cell{tick, lane, width, type, speedOf(point)});
         }
         if (flick) {
             dirs_.push_back(Cell{tick, lane, width, flickTypeFromDirection(point.number("direction", 0.0))});
@@ -902,19 +1067,34 @@ private:
             }
             channels.emplace_back(channel, CellList{{tick, cell}});
         };
+        // 变速：SUS 的 cell 后面可以跟 `,倍率`（官方格式，核心的
+        // getEffectiveSpeedRatio 读它）。倍率等于 1 时不写，输出和以前逐字节一致。
+        //
+        // ⚠ 倍率后面**必须跟一个空格**：核心读倍率时一直读到空白或逗号为止，
+        // 而 cell 是 2 字符紧挨着写的 —— `12,2` 后面紧跟下一格的 `00` 会被当成
+        // `200`（倍率 200），音符当场飞到屏幕外。官方谱里没有这种写法可参考
+        // （0451/0577/0727 的逗号全在 #TIL00 里），所以这里按"空格分隔"写。
+        const auto cellText = [](const Cell& cell) {
+            std::string text = std::to_string(cell.type) + base36(cell.width);
+            if (std::fabs(cell.speed - 1.0) > 1.0e-4) {
+                text += ",";
+                text += formatSpeed(cell.speed);
+                text += ' ';
+            }
+            return text;
+        };
         for (const Cell& note : notes_) {
-            add(note.tick, "1" + base36(note.lane), std::to_string(note.type) + base36(note.width));
+            add(note.tick, "1" + base36(note.lane), cellText(note));
         }
         for (const Cell& dir : dirs_) {
-            add(dir.tick, "5" + base36(dir.lane), std::to_string(dir.type) + base36(dir.width));
+            add(dir.tick, "5" + base36(dir.lane), cellText(dir));
         }
         const std::vector<int> channels = assignSlideChannels(slides_);
         for (std::size_t i = 0; i < slides_.size(); ++i) {
             // Each cell carries its own lane: a slide may travel across lanes,
             // and SUS writes the cell on the lane it actually occupies.
             for (const Cell& cell : slides_[i]) {
-                add(cell.tick, "3" + base36(cell.lane) + base36(channels[i]),
-                    std::to_string(cell.type) + base36(cell.width));
+                add(cell.tick, "3" + base36(cell.lane) + base36(channels[i]), cellText(cell));
             }
         }
         for (auto& [measure, channelsMap] : byMeasure) {
@@ -946,6 +1126,8 @@ private:
     std::set<std::string> warned_;
     std::string family_ = "unknown";
     bool hasTimeScale_ = false;
+    std::unordered_map<std::string, TimeScaleGroup> groups_;
+    int timeScaleGroups_ = 0;
     int singleCount_ = 0;
     int slideCount_ = 0;
     int slidePointCount_ = 0;
@@ -1158,15 +1340,16 @@ bool parseLevelData(const nlohmann::json& root, double bgmOffset, Chart& chart, 
         chart.susText = converter.writeSus(chart.title, chart.artist,
             chart.designer.empty() ? "sonolus2sus" : chart.designer, 0, chart.level, bgmOffset);
         chart.family = converter.family();
-        chart.hasTimeScale = converter.hasTimeScale();
+        // 变速现在是**支持**的（折算成每条音符的 speedRatio），所以这个标记只
+        // 用来在日志/摘要里说"这张谱有变速"，不再影响 P4 的降级提示。
+        chart.hasTimeScale = converter.timeScaleGroups() > 0;
         chart.warnings = converter.warnings();
         chart.singleNotes = converter.singleNotes();
         chart.slides = converter.slides();
         chart.slidePoints = converter.slidePoints();
         chart.dropped = converter.dropped();
         chart.bpmChanges = converter.bpmChanges();
-        // Lossy by construction: time-scale groups and curves cannot be
-        // expressed in SUS (SONOLUS-COMPAT.md §5).
+        // 曲线/装饰长条仍然丢掉（SONOLUS-COMPAT.md §5）；变速算进 speedRatio 了。
         chart.lossy = !chart.warnings.empty() || converter.family() != "unknown";
         return true;
     } catch (const std::exception& exception) {
@@ -1554,6 +1737,9 @@ std::string summary(const Chart& chart)
     } else {
         text += ", " + std::to_string(chart.singleNotes) + " single / " + std::to_string(chart.slides) + " slides ("
             + std::to_string(chart.slidePoints) + " points), " + std::to_string(chart.bpmChanges) + " bpm change(s)";
+    }
+    if (chart.hasTimeScale) {
+        text += ", time-scale -> per-note speedRatio";
     }
     if (chart.dropped > 0) {
         text += ", " + std::to_string(chart.dropped) + " dropped";

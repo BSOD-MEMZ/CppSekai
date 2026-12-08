@@ -9,7 +9,7 @@
 > 都是 sprite，源码里没有对应字符串）、以及数据表内容（`musics.json` 歌名、
 > `music-aliases.json` 别名、`assets/story/scripts/*.json` 剧情台词）。
 >
-> 共 **698** 条，分 **87** 个区块。行号会随代码漂移，区块标题比行号可靠。
+> 共 **703** 条，分 **87** 个区块。行号会随代码漂移，区块标题比行号可靠。
 >
 > ⚠️ 两块**不要翻译**：
 > 1. `platform/ChartDlGuide.cpp` 的「全部完成 / 完成，失败 / 下载完成 / 已经下载完整」——
@@ -260,21 +260,21 @@
 
 | 文件:行 | 原文 |
 |---|---|
-| `game/SongSelect.cpp:3795` | 排序：名称 |
-| `game/SongSelect.cpp:3795` | 排序：难度 |
+| `game/SongSelect.cpp:3800` | 排序：名称 |
+| `game/SongSelect.cpp:3800` | 排序：难度 |
 
 ### 选曲 · 收藏 / 删除谱面
 
 | 文件:行 | 原文 |
 |---|---|
-| `game/SongSelect.cpp:4123` | 综合力 |
-| `game/SongSelect.cpp:4139` | 综合力 = 队伍里 5 张卡片的数值合计 |
+| `game/SongSelect.cpp:4128` | 综合力 |
+| `game/SongSelect.cpp:4144` | 综合力 = 队伍里 5 张卡片的数值合计 |
 
 ### 选曲 · 猜歌
 
 | 文件:行 | 原文 |
 |---|---|
-| `game/SongSelect.cpp:5813` | 搜索 |
+| `game/SongSelect.cpp:5818` | 搜索 |
 
 ### 原生菜单栏
 
@@ -551,165 +551,164 @@
 | `game/SongSelect.cpp:624` | 「世界」ver. |
 | `game/SongSelect.cpp:627` | 虚拟歌手ver. |
 | `game/SongSelect.cpp:1240` | 默认用户 |
-| `game/SongSelect.cpp:1986` | 变速已降级 |
-| `game/SongSelect.cpp:1992` | 丢弃 |
-| `game/SongSelect.cpp:1992` | 音符 |
-| `game/SongSelect.cpp:2168` | 初音ミク |
-| `game/SongSelect.cpp:2168` | 鏡音リン |
-| `game/SongSelect.cpp:2168` | 鏡音レン |
-| `game/SongSelect.cpp:2169` | 巡音ルカ |
-| `game/SongSelect.cpp:2170` | 天馬咲希 |
-| `game/SongSelect.cpp:2170` | 星乃一歌 |
-| `game/SongSelect.cpp:2171` | 日野森志歩 |
-| `game/SongSelect.cpp:2171` | 望月穂波 |
-| `game/SongSelect.cpp:2172` | 桐谷遥 |
-| `game/SongSelect.cpp:2172` | 花里みのり |
-| `game/SongSelect.cpp:2173` | 日野森雫 |
-| `game/SongSelect.cpp:2173` | 桃井愛莉 |
-| `game/SongSelect.cpp:2174` | 小豆沢こはね |
-| `game/SongSelect.cpp:2174` | 白石杏 |
-| `game/SongSelect.cpp:2175` | 東雲彰人 |
-| `game/SongSelect.cpp:2175` | 青柳冬弥 |
-| `game/SongSelect.cpp:2176` | 天馬司 |
-| `game/SongSelect.cpp:2176` | 鳳えむ |
-| `game/SongSelect.cpp:2177` | 神代類 |
-| `game/SongSelect.cpp:2177` | 草薙寧々 |
-| `game/SongSelect.cpp:2178` | 宵崎奏 |
-| `game/SongSelect.cpp:2178` | 朝比奈まふゆ |
-| `game/SongSelect.cpp:2179` | 暁山瑞希 |
-| `game/SongSelect.cpp:2179` | 東雲絵名 |
-| `game/SongSelect.cpp:2375` | その他 |
-| `game/SongSelect.cpp:2390` | その他 |
-| `game/SongSelect.cpp:2403` | その他 |
-| `game/SongSelect.cpp:2416` | あ |
-| `game/SongSelect.cpp:2416` | か |
-| `game/SongSelect.cpp:2416` | さ |
-| `game/SongSelect.cpp:2416` | た |
-| `game/SongSelect.cpp:2417` | な |
-| `game/SongSelect.cpp:2417` | は |
-| `game/SongSelect.cpp:2417` | ま |
-| `game/SongSelect.cpp:2417` | や |
-| `game/SongSelect.cpp:2418` | ら |
-| `game/SongSelect.cpp:2418` | わ |
-| `game/SongSelect.cpp:2420` | その他 |
-| `game/SongSelect.cpp:2430` | あ |
-| `game/SongSelect.cpp:2433` | た |
-| `game/SongSelect.cpp:2436` | や |
-| `game/SongSelect.cpp:2440` | その他 |
-| `game/SongSelect.cpp:2544` | 其他 |
-| `game/SongSelect.cpp:2544` | 收藏 |
-| `game/SongSelect.cpp:3392` | 暂无其他演唱版本 |
-| `game/SongSelect.cpp:3758` | 音乐商店 |
-| `game/SongSelect.cpp:3759` | 猜歌 |
-| `game/SongSelect.cpp:3760` | 刷新列表 |
-| `game/SongSelect.cpp:3761` | 设置 |
-| `game/SongSelect.cpp:3762` | 个人资料 |
-| `game/SongSelect.cpp:3763` | 随机选曲 |
-| `game/SongSelect.cpp:3764` | 筛选 |
-| `game/SongSelect.cpp:3765` | 排序 |
-| `game/SongSelect.cpp:3894` | 自动编成尚未实现。 |
-| `game/SongSelect.cpp:4069` | 卡组系统尚未实现，现在只有一套队伍。 |
-| `game/SongSelect.cpp:4091` | 自动编成 |
-| `game/SongSelect.cpp:4093` | 自动编成尚未实现。 |
-| `game/SongSelect.cpp:4109` | 当前队伍 |
-| `game/SongSelect.cpp:4161` | 角色牵绊等级 |
-| `game/SongSelect.cpp:4163` | 角色羁绊等级尚未实现。 |
-| `game/SongSelect.cpp:4192` | 排序 |
-| `game/SongSelect.cpp:4197` | 排序：按名称 |
-| `game/SongSelect.cpp:4197` | 排序：按等级 |
-| `game/SongSelect.cpp:4233` | 卡组编成功能尚未实现。 |
-| `game/SongSelect.cpp:4482` | 无 MV |
-| `game/SongSelect.cpp:4529` | 关闭 |
-| `game/SongSelect.cpp:4529` | 开启 |
-| `game/SongSelect.cpp:4702` | 确定 |
-| `game/SongSelect.cpp:4940` | セカイ |
-| `game/SongSelect.cpp:4943` | バーチャル |
-| `game/SongSelect.cpp:4951` | 他 |
-| `game/SongSelect.cpp:5844` | 剪切 |
-| `game/SongSelect.cpp:5849` | 复制 |
-| `game/SongSelect.cpp:5852` | 粘贴 |
-| `game/SongSelect.cpp:5865` | 清空 |
-| `game/SongSelect.cpp:5920` | 封面 |
-| `game/SongSelect.cpp:5920` | 歌单 |
-| `game/SongSelect.cpp:6519` | 加入收藏夹 |
-| `game/SongSelect.cpp:6519` | 取消收藏 |
-| `game/SongSelect.cpp:6533` | 删除谱面文件… |
-| `game/SongSelect.cpp:6672` | 这个筛选条件下没有谱面。换个团体，或者点「筛选」把条件放开 |
-| `game/SongSelect.cpp:6673` | 没有找到谱面。把 .sus 放到 charts/ 目录下，再按 F5 重新扫描 |
-| `game/SongSelect.cpp:6678` | 清除全部筛选 |
-| `game/SongSelect.cpp:6694` | 这会清掉团体页签、搜索框和「筛选」里的全部条件。 |
-| `game/SongSelect.cpp:6704` | 下载谱面 |
-| `game/SongSelect.cpp:6712` | 这会跳转到音乐商店。 |
-| `game/SongSelect.cpp:6857` | 原曲 |
-| `game/SongSelect.cpp:6920` | 楽曲Lv. |
-| `game/SongSelect.cpp:6920` | 歌曲等级 |
-| `game/SongSelect.cpp:8035` | 确定 |
-| `game/SongSelect.cpp:8176` | 没有 |
-| `game/SongSelect.cpp:8177` | 失败 |
-| `game/SongSelect.cpp:8178` | 已开始 |
-| `game/SongSelect.cpp:8179` | 未确定 |
-| `game/SongSelect.cpp:8180` | 选择难度 |
-| `game/SongSelect.cpp:8230` | 按名称 |
-| `game/SongSelect.cpp:8230` | 按难度 |
-| `game/SongSelect.cpp:8234` | 排序： |
-| `game/SongSelect.cpp:8501` | 个人资料 |
-| `game/SongSelect.cpp:8507` | 昵称 |
-| `game/SongSelect.cpp:8510` | （未设置） |
-| `game/SongSelect.cpp:8512` | 学校 / 组织 |
-| `game/SongSelect.cpp:8515` | （未设置） |
-| `game/SongSelect.cpp:8518` | 签名 |
-| `game/SongSelect.cpp:8530` | %d 次   平均 %.0f |
-| `game/SongSelect.cpp:8534` | 等级 |
-| `game/SongSelect.cpp:8535` | 游玩 / 平均分 |
-| `game/SongSelect.cpp:8551` | 到下一级 %d / %d EXP |
-| `game/SongSelect.cpp:8560` | 关闭 |
-| `game/SongSelect.cpp:8604` | 猜歌 |
-| `game/SongSelect.cpp:8612` | 正在准备题库… |
-| `game/SongSelect.cpp:8612` | 没有可用的题库 |
-| `game/SongSelect.cpp:8616` | 首次加载请耐心等待。 |
-| `game/SongSelect.cpp:8617` | 找不到 music-aliases.json，或者别名表过小。 |
-| `game/SongSelect.cpp:8634` | 关闭 |
-| `game/SongSelect.cpp:8640` | 这个别名指的是哪首歌？ |
-| `game/SongSelect.cpp:8731` | 答对了！ |
-| `game/SongSelect.cpp:8732` | 答错了，正确答案是「 |
-| `game/SongSelect.cpp:8735` | 答对 %d / %d    连对 %d（最佳 %d） |
-| `game/SongSelect.cpp:8748` | 下一题 |
-| `game/SongSelect.cpp:8748` | 跳过 |
-| `game/SongSelect.cpp:8752` | 关闭 |
-| `game/SongSelect.cpp:8931` | クリア状況 |
-| `game/SongSelect.cpp:8931` | 通关状况 |
-| `game/SongSelect.cpp:8942` | すべて |
-| `game/SongSelect.cpp:8942` | 全部 |
-| `game/SongSelect.cpp:8943` | 未クリア |
-| `game/SongSelect.cpp:8943` | 未通关 |
-| `game/SongSelect.cpp:8944` | 未フルコンボ |
-| `game/SongSelect.cpp:8944` | 未全连 |
-| `game/SongSelect.cpp:8945` | 未AP |
-| `game/SongSelect.cpp:8945` | 未AP |
-| `game/SongSelect.cpp:8946` | 未S评级 |
-| `game/SongSelect.cpp:8946` | 未スコアS |
-| `game/SongSelect.cpp:8965` | 2DMVあり |
-| `game/SongSelect.cpp:8965` | 3DMVあり |
-| `game/SongSelect.cpp:8965` | MVなし |
-| `game/SongSelect.cpp:8965` | 原曲MVあり |
-| `game/SongSelect.cpp:8967` | 无MV |
-| `game/SongSelect.cpp:8967` | 有2DMV |
-| `game/SongSelect.cpp:8967` | 有3DMV |
-| `game/SongSelect.cpp:8967` | 有原曲MV |
-| `game/SongSelect.cpp:8982` | 曲目 |
-| `game/SongSelect.cpp:8982` | 楽曲 |
-| `game/SongSelect.cpp:8985` | APPENDあり |
-| `game/SongSelect.cpp:8985` | すべて |
-| `game/SongSelect.cpp:8985` | クリエイト譜面あり |
-| `game/SongSelect.cpp:8985` | 書き下ろし楽曲 |
-| `game/SongSelect.cpp:8987` | 全部 |
-| `game/SongSelect.cpp:8987` | 新创作曲 |
-| `game/SongSelect.cpp:8987` | 有APPEND |
-| `game/SongSelect.cpp:8987` | 有自制谱面 |
-| `game/SongSelect.cpp:9043` | キャンセル |
-| `game/SongSelect.cpp:9043` | 取消 |
-| `game/SongSelect.cpp:9046` | 决定 |
-| `game/SongSelect.cpp:9046` | 決定 |
+| `game/SongSelect.cpp:1997` | 丢弃 |
+| `game/SongSelect.cpp:1997` | 音符 |
+| `game/SongSelect.cpp:2173` | 初音ミク |
+| `game/SongSelect.cpp:2173` | 鏡音リン |
+| `game/SongSelect.cpp:2173` | 鏡音レン |
+| `game/SongSelect.cpp:2174` | 巡音ルカ |
+| `game/SongSelect.cpp:2175` | 天馬咲希 |
+| `game/SongSelect.cpp:2175` | 星乃一歌 |
+| `game/SongSelect.cpp:2176` | 日野森志歩 |
+| `game/SongSelect.cpp:2176` | 望月穂波 |
+| `game/SongSelect.cpp:2177` | 桐谷遥 |
+| `game/SongSelect.cpp:2177` | 花里みのり |
+| `game/SongSelect.cpp:2178` | 日野森雫 |
+| `game/SongSelect.cpp:2178` | 桃井愛莉 |
+| `game/SongSelect.cpp:2179` | 小豆沢こはね |
+| `game/SongSelect.cpp:2179` | 白石杏 |
+| `game/SongSelect.cpp:2180` | 東雲彰人 |
+| `game/SongSelect.cpp:2180` | 青柳冬弥 |
+| `game/SongSelect.cpp:2181` | 天馬司 |
+| `game/SongSelect.cpp:2181` | 鳳えむ |
+| `game/SongSelect.cpp:2182` | 神代類 |
+| `game/SongSelect.cpp:2182` | 草薙寧々 |
+| `game/SongSelect.cpp:2183` | 宵崎奏 |
+| `game/SongSelect.cpp:2183` | 朝比奈まふゆ |
+| `game/SongSelect.cpp:2184` | 暁山瑞希 |
+| `game/SongSelect.cpp:2184` | 東雲絵名 |
+| `game/SongSelect.cpp:2380` | その他 |
+| `game/SongSelect.cpp:2395` | その他 |
+| `game/SongSelect.cpp:2408` | その他 |
+| `game/SongSelect.cpp:2421` | あ |
+| `game/SongSelect.cpp:2421` | か |
+| `game/SongSelect.cpp:2421` | さ |
+| `game/SongSelect.cpp:2421` | た |
+| `game/SongSelect.cpp:2422` | な |
+| `game/SongSelect.cpp:2422` | は |
+| `game/SongSelect.cpp:2422` | ま |
+| `game/SongSelect.cpp:2422` | や |
+| `game/SongSelect.cpp:2423` | ら |
+| `game/SongSelect.cpp:2423` | わ |
+| `game/SongSelect.cpp:2425` | その他 |
+| `game/SongSelect.cpp:2435` | あ |
+| `game/SongSelect.cpp:2438` | た |
+| `game/SongSelect.cpp:2441` | や |
+| `game/SongSelect.cpp:2445` | その他 |
+| `game/SongSelect.cpp:2549` | 其他 |
+| `game/SongSelect.cpp:2549` | 收藏 |
+| `game/SongSelect.cpp:3397` | 暂无其他演唱版本 |
+| `game/SongSelect.cpp:3763` | 音乐商店 |
+| `game/SongSelect.cpp:3764` | 猜歌 |
+| `game/SongSelect.cpp:3765` | 刷新列表 |
+| `game/SongSelect.cpp:3766` | 设置 |
+| `game/SongSelect.cpp:3767` | 个人资料 |
+| `game/SongSelect.cpp:3768` | 随机选曲 |
+| `game/SongSelect.cpp:3769` | 筛选 |
+| `game/SongSelect.cpp:3770` | 排序 |
+| `game/SongSelect.cpp:3899` | 自动编成尚未实现。 |
+| `game/SongSelect.cpp:4074` | 卡组系统尚未实现，现在只有一套队伍。 |
+| `game/SongSelect.cpp:4096` | 自动编成 |
+| `game/SongSelect.cpp:4098` | 自动编成尚未实现。 |
+| `game/SongSelect.cpp:4114` | 当前队伍 |
+| `game/SongSelect.cpp:4166` | 角色牵绊等级 |
+| `game/SongSelect.cpp:4168` | 角色羁绊等级尚未实现。 |
+| `game/SongSelect.cpp:4197` | 排序 |
+| `game/SongSelect.cpp:4202` | 排序：按名称 |
+| `game/SongSelect.cpp:4202` | 排序：按等级 |
+| `game/SongSelect.cpp:4238` | 卡组编成功能尚未实现。 |
+| `game/SongSelect.cpp:4487` | 无 MV |
+| `game/SongSelect.cpp:4534` | 关闭 |
+| `game/SongSelect.cpp:4534` | 开启 |
+| `game/SongSelect.cpp:4707` | 确定 |
+| `game/SongSelect.cpp:4945` | セカイ |
+| `game/SongSelect.cpp:4948` | バーチャル |
+| `game/SongSelect.cpp:4956` | 他 |
+| `game/SongSelect.cpp:5849` | 剪切 |
+| `game/SongSelect.cpp:5854` | 复制 |
+| `game/SongSelect.cpp:5857` | 粘贴 |
+| `game/SongSelect.cpp:5870` | 清空 |
+| `game/SongSelect.cpp:5925` | 封面 |
+| `game/SongSelect.cpp:5925` | 歌单 |
+| `game/SongSelect.cpp:6524` | 加入收藏夹 |
+| `game/SongSelect.cpp:6524` | 取消收藏 |
+| `game/SongSelect.cpp:6538` | 删除谱面文件… |
+| `game/SongSelect.cpp:6677` | 这个筛选条件下没有谱面。换个团体，或者点「筛选」把条件放开 |
+| `game/SongSelect.cpp:6678` | 没有找到谱面。把 .sus 放到 charts/ 目录下，再按 F5 重新扫描 |
+| `game/SongSelect.cpp:6683` | 清除全部筛选 |
+| `game/SongSelect.cpp:6699` | 这会清掉团体页签、搜索框和「筛选」里的全部条件。 |
+| `game/SongSelect.cpp:6709` | 下载谱面 |
+| `game/SongSelect.cpp:6717` | 这会跳转到音乐商店。 |
+| `game/SongSelect.cpp:6862` | 原曲 |
+| `game/SongSelect.cpp:6925` | 楽曲Lv. |
+| `game/SongSelect.cpp:6925` | 歌曲等级 |
+| `game/SongSelect.cpp:8045` | 确定 |
+| `game/SongSelect.cpp:8186` | 没有 |
+| `game/SongSelect.cpp:8187` | 失败 |
+| `game/SongSelect.cpp:8188` | 已开始 |
+| `game/SongSelect.cpp:8189` | 未确定 |
+| `game/SongSelect.cpp:8190` | 选择难度 |
+| `game/SongSelect.cpp:8240` | 按名称 |
+| `game/SongSelect.cpp:8240` | 按难度 |
+| `game/SongSelect.cpp:8244` | 排序： |
+| `game/SongSelect.cpp:8511` | 个人资料 |
+| `game/SongSelect.cpp:8517` | 昵称 |
+| `game/SongSelect.cpp:8520` | （未设置） |
+| `game/SongSelect.cpp:8522` | 学校 / 组织 |
+| `game/SongSelect.cpp:8525` | （未设置） |
+| `game/SongSelect.cpp:8528` | 签名 |
+| `game/SongSelect.cpp:8540` | %d 次   平均 %.0f |
+| `game/SongSelect.cpp:8544` | 等级 |
+| `game/SongSelect.cpp:8545` | 游玩 / 平均分 |
+| `game/SongSelect.cpp:8561` | 到下一级 %d / %d EXP |
+| `game/SongSelect.cpp:8570` | 关闭 |
+| `game/SongSelect.cpp:8614` | 猜歌 |
+| `game/SongSelect.cpp:8622` | 正在准备题库… |
+| `game/SongSelect.cpp:8622` | 没有可用的题库 |
+| `game/SongSelect.cpp:8626` | 首次加载请耐心等待。 |
+| `game/SongSelect.cpp:8627` | 找不到 music-aliases.json，或者别名表过小。 |
+| `game/SongSelect.cpp:8644` | 关闭 |
+| `game/SongSelect.cpp:8650` | 这个别名指的是哪首歌？ |
+| `game/SongSelect.cpp:8741` | 答对了！ |
+| `game/SongSelect.cpp:8742` | 答错了，正确答案是「 |
+| `game/SongSelect.cpp:8745` | 答对 %d / %d    连对 %d（最佳 %d） |
+| `game/SongSelect.cpp:8758` | 下一题 |
+| `game/SongSelect.cpp:8758` | 跳过 |
+| `game/SongSelect.cpp:8762` | 关闭 |
+| `game/SongSelect.cpp:8941` | クリア状況 |
+| `game/SongSelect.cpp:8941` | 通关状况 |
+| `game/SongSelect.cpp:8952` | すべて |
+| `game/SongSelect.cpp:8952` | 全部 |
+| `game/SongSelect.cpp:8953` | 未クリア |
+| `game/SongSelect.cpp:8953` | 未通关 |
+| `game/SongSelect.cpp:8954` | 未フルコンボ |
+| `game/SongSelect.cpp:8954` | 未全连 |
+| `game/SongSelect.cpp:8955` | 未AP |
+| `game/SongSelect.cpp:8955` | 未AP |
+| `game/SongSelect.cpp:8956` | 未S评级 |
+| `game/SongSelect.cpp:8956` | 未スコアS |
+| `game/SongSelect.cpp:8975` | 2DMVあり |
+| `game/SongSelect.cpp:8975` | 3DMVあり |
+| `game/SongSelect.cpp:8975` | MVなし |
+| `game/SongSelect.cpp:8975` | 原曲MVあり |
+| `game/SongSelect.cpp:8977` | 无MV |
+| `game/SongSelect.cpp:8977` | 有2DMV |
+| `game/SongSelect.cpp:8977` | 有3DMV |
+| `game/SongSelect.cpp:8977` | 有原曲MV |
+| `game/SongSelect.cpp:8992` | 曲目 |
+| `game/SongSelect.cpp:8992` | 楽曲 |
+| `game/SongSelect.cpp:8995` | APPENDあり |
+| `game/SongSelect.cpp:8995` | すべて |
+| `game/SongSelect.cpp:8995` | クリエイト譜面あり |
+| `game/SongSelect.cpp:8995` | 書き下ろし楽曲 |
+| `game/SongSelect.cpp:8997` | 全部 |
+| `game/SongSelect.cpp:8997` | 新创作曲 |
+| `game/SongSelect.cpp:8997` | 有APPEND |
+| `game/SongSelect.cpp:8997` | 有自制谱面 |
+| `game/SongSelect.cpp:9053` | キャンセル |
+| `game/SongSelect.cpp:9053` | 取消 |
+| `game/SongSelect.cpp:9056` | 决定 |
+| `game/SongSelect.cpp:9056` | 決定 |
 | `game/Ui.cpp:2030` | 等级 |
 | `main.cpp:677` | copy logs in as a different user. Same as 设置 -> 系统.\n |
 | `main.cpp:678` | --party [--party-name <name>]: force 多人游玩 on for this run and join\n |
@@ -865,26 +864,32 @@
 | `main.cpp:12249` | 知道了 |
 | `platform/Party.cpp:742` | 玩家 |
 | `platform/Party.cpp:1026` | 玩家 |
-| `platform/SonolusImport.cpp:533` | BPM 超过 SUS 的 999 小节上限 |
-| `platform/SonolusImport.cpp:610` | lane 超出 12 轨（lane= |
-| `platform/SonolusImport.cpp:611` | ）已夹到 |
-| `platform/SonolusImport.cpp:616` | width 超出 1..15（size= |
-| `platform/SonolusImport.cpp:616` | ）已夹到 |
-| `platform/SonolusImport.cpp:641` | 没有 #BPM_CHANGE，按 120 BPM 处理 |
-| `platform/SonolusImport.cpp:673` | 缺 #BEAT/lane/size，已丢弃 |
-| `platform/SonolusImport.cpp:728` | Connector 指向不存在的实体 |
-| `platform/SonolusImport.cpp:732` | slide 连接成环，已截断 |
-| `platform/SonolusImport.cpp:739` | slide 链过长，已截断 |
-| `platform/SonolusImport.cpp:753` | slide 只有 |
-| `platform/SonolusImport.cpp:753` | 个点，已丢弃 |
-| `platform/SonolusImport.cpp:771` | slide 点 |
-| `platform/SonolusImport.cpp:771` | 缺 #BEAT/lane/size，已跳过 |
-| `platform/SonolusImport.cpp:922` | 音符超过 SUS 的 999 小节上限，后面的音符未写出 |
-| `platform/SonolusImport.cpp:1214` | manifest.json 无法解析，元数据已忽略 |
-| `platform/SonolusImport.cpp:1297` | manifest.json 无法解析，元数据已忽略 |
-| `platform/SonolusImport.cpp:1317` | 音频解包失败： |
-| `platform/SonolusImport.cpp:1323` | 曲绘解包失败： |
-| `platform/SonolusImport.cpp:1357` | zip 里没有 LevelData（level.json） |
-| `platform/SonolusImport.cpp:1404` | 音频解包失败： |
-| `platform/SonolusImport.cpp:1410` | 曲绘解包失败： |
-| `platform/SonolusImport.cpp:1553` | , score.json (note list 由核心直读) |
+| `platform/SonolusImport.cpp:609` | BPM 超过 SUS 的 999 小节上限 |
+| `platform/SonolusImport.cpp:688` | lane 超出 12 轨（lane= |
+| `platform/SonolusImport.cpp:689` | ）已夹到 |
+| `platform/SonolusImport.cpp:694` | width 超出 1..15（size= |
+| `platform/SonolusImport.cpp:694` | ）已夹到 |
+| `platform/SonolusImport.cpp:733` | timescale 值非法（beat= |
+| `platform/SonolusImport.cpp:733` | ）已按 1 处理 |
+| `platform/SonolusImport.cpp:751` | timescale skip（视觉跳跃）SUS 表达不了，已忽略 |
+| `platform/SonolusImport.cpp:754` | timescale hideNotes 不支持，那些音符仍会显示 |
+| `platform/SonolusImport.cpp:761` | 个变速组，按音符逐条近似 |
+| `platform/SonolusImport.cpp:761` | 有 |
+| `platform/SonolusImport.cpp:799` | 没有 #BPM_CHANGE，按 120 BPM 处理 |
+| `platform/SonolusImport.cpp:831` | 缺 #BEAT/lane/size，已丢弃 |
+| `platform/SonolusImport.cpp:887` | Connector 指向不存在的实体 |
+| `platform/SonolusImport.cpp:891` | slide 连接成环，已截断 |
+| `platform/SonolusImport.cpp:898` | slide 链过长，已截断 |
+| `platform/SonolusImport.cpp:912` | slide 只有 |
+| `platform/SonolusImport.cpp:912` | 个点，已丢弃 |
+| `platform/SonolusImport.cpp:930` | slide 点 |
+| `platform/SonolusImport.cpp:930` | 缺 #BEAT/lane/size，已跳过 |
+| `platform/SonolusImport.cpp:1102` | 音符超过 SUS 的 999 小节上限，后面的音符未写出 |
+| `platform/SonolusImport.cpp:1397` | manifest.json 无法解析，元数据已忽略 |
+| `platform/SonolusImport.cpp:1480` | manifest.json 无法解析，元数据已忽略 |
+| `platform/SonolusImport.cpp:1500` | 音频解包失败： |
+| `platform/SonolusImport.cpp:1506` | 曲绘解包失败： |
+| `platform/SonolusImport.cpp:1540` | zip 里没有 LevelData（level.json） |
+| `platform/SonolusImport.cpp:1587` | 音频解包失败： |
+| `platform/SonolusImport.cpp:1593` | 曲绘解包失败： |
+| `platform/SonolusImport.cpp:1736` | , score.json (note list 由核心直读) |
