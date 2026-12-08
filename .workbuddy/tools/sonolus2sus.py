@@ -291,7 +291,9 @@ class Converter:
     def _collect_time_scales(self):
         non_trivial = 0
         for e in self.entities:
-            if e.archetype != "#TIMESCALE_GROUP":
+            # 两套名字都认：Next-SEKAI 用 `#TIMESCALE_GROUP` + `#TIMESCALE_*`
+            # 字段，NextRUSH+ / Chart Cyanvas 用 `TimeScaleGroup` + `timeScale`。
+            if e.archetype not in ("#TIMESCALE_GROUP", "TimeScaleGroup"):
                 continue
             points = []
             ref = e.ref("first")
@@ -299,12 +301,12 @@ class Converter:
             while ref and guard < 4096:
                 guard += 1
                 change = self.by_name.get(ref)
-                if change is None or change.archetype != "#TIMESCALE_CHANGE":
+                if change is None or change.archetype not in ("#TIMESCALE_CHANGE", "TimeScaleChange"):
                     break
                 beat = float(change.num("#BEAT", 0.0))
                 scale = float(change.num("#TIMESCALE", change.num("timeScale", 1.0)))
-                skip = float(change.num("#TIMESCALE_SKIP", 0.0))
-                ease = int(change.num("#TIMESCALE_EASE", 0.0))
+                skip = float(change.num("#TIMESCALE_SKIP", change.num("timeScaleSkip", 0.0)))
+                ease = int(change.num("#TIMESCALE_EASE", change.num("timeScaleEase", 0.0)))
                 hide = bool(change.num("hideNotes", 0.0))
                 if not math.isfinite(scale) or scale <= 0:
                     self.warn("timescale 值非法，已按 1 处理")
@@ -325,7 +327,7 @@ class Converter:
 
     def speed_of(self, e: Entity) -> float:
         """音符所属变速组在这一刻的速度倍率（没组 = 1.0）。"""
-        group = e.ref("#TIMESCALE_GROUP")
+        group = e.ref("#TIMESCALE_GROUP") or e.ref("timeScaleGroup")
         points = self.groups.get(group) if group else None
         if not points:
             return 1.0

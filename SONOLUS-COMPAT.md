@@ -362,13 +362,24 @@ Next-SEKAI 的变速**只改滚动速度，不改判定时间**：每个音符�
 `,倍率`，核心的 `getEffectiveSpeedRatio` → `noteDuration / ratio`）：在速度
 恒定的那一段里，两边都是"距离 = 速度 × 剩余时间"，完全等价。
 
-### 10.1 为什么是 per-note ratio，不是 `#TIL00`
+### 10.1 两套实体名
+
+| | Next-SEKAI | NextRUSH+ / Chart Cyanvas |
+|---|---|---|
+| 组 | `#TIMESCALE_GROUP`（`first` → 第一个点） | `TimeScaleGroup`（`first` / `length` / `next`） |
+| 点 | `#TIMESCALE_CHANGE`（`#BEAT` / `#TIMESCALE` / `#TIMESCALE_SKIP` / `#TIMESCALE_EASE` / `next`） | `TimeScaleChange`（`#BEAT` / `timeScale` / `next`） |
+| 音符挂组 | `#TIMESCALE_GROUP` | `timeScaleGroup` |
+
+转换器两套都认（`collectTimeScales` / `speed_of`），实测同一张谱两种写法转出来的
+SUS 逐字节一致。Cyanvas 那边没有 skip / ease / hideNotes 字段，等于全是突变。
+
+### 10.2 为什么是 per-note ratio，不是 `#TIL00`
 
 `#TIL00`（hi-speed）是**全局**的；timescale 是**每组/每音符**的。一张谱里只有
 一部分音符挂在变速组上时（很常见：只有某几段是 2 倍速的噱头），全局 TIL 会把
 其余音符一起改掉。所以按音符写 ratio，多组变速天然互不干扰。
 
-### 10.2 `,ratio` 的写法（有坑）
+### 10.3 `,ratio` 的写法（有坑）
 
 ```
 #00017:12,2 000012,2 
@@ -386,7 +397,7 @@ Next-SEKAI 的变速**只改滚动速度，不改判定时间**：每个音符�
   `Invalid hold note`（实测踩过）。
 * 倍率等于 1 时不写 —— 没变速的谱输出和以前逐字节一致。
 
-### 10.3 ease 的语义（照抄引擎）
+### 10.4 ease 的语义（照抄引擎）
 
 | `#TIMESCALE_EASE` | 含义 | 我们的处理 |
 |---|---|---|
@@ -396,7 +407,7 @@ Next-SEKAI 的变速**只改滚动速度，不改判定时间**：每个音符�
 | 40 / 41（IN_OUT_STEP / OUT_IN_STEP） | 中点是跳变点 | `t<0.5` 取本点，否则取下一点 |
 | 1..37（平滑档） | 引擎按 ease 曲线积分 | **线性插值**近似（屏幕上看不出差别） |
 
-### 10.4 还没做的
+### 10.5 还没做的
 
 * `#TIMESCALE_SKIP`：那是**位置**跳变（音符在屏幕上瞬移），SUS 没有对应概念，
   忽略并 warning。判定时间不受影响。
@@ -404,7 +415,7 @@ Next-SEKAI 的变速**只改滚动速度，不改判定时间**：每个音符�
 * 多组同时变速：每条音符各拿自己那组的速度，互不干扰；只有"跨过变速点"的
   音符与引擎的分段积分有极小偏差（引擎逐段积分，我们按命中时刻取值）。
 
-### 10.5 怎么验
+### 10.6 怎么验
 
 ```bash
 # 造一张带变速的谱：把 change 的 #TIMESCALE 改成 2，再挂一个 beat 64 的回落点

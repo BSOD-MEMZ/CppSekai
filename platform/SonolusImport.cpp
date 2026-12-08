@@ -527,7 +527,11 @@ public:
                     }
                     if (field.contains("value") && field["value"].is_number()) {
                         entity.numbers[key] = field["value"].get<double>();
-                    } else if (field.contains("ref") && field["ref"].is_string()) {
+                    }
+                    // 两个都收：真实数据里一个字段只会带 value 或 ref，但
+                    // 手工改过的谱面两种都留过（value 是旧的 -1，ref 才是链），
+                    // 只认一个会让变速链在第一个点断掉。
+                    if (field.contains("ref") && field["ref"].is_string()) {
                         entity.refs[key] = field["ref"].get<std::string>();
                     }
                 }
@@ -711,7 +715,9 @@ private:
     {
         int nonTrivialGroups = 0;
         for (const Entity& entity : entities_) {
-            if (entity.archetype != "#TIMESCALE_GROUP") {
+            // 两套名字都认：Next-SEKAI 用 `#TIMESCALE_GROUP` + `#TIMESCALE_*`
+            // 字段，NextRUSH+ / Chart Cyanvas 用 `TimeScaleGroup` + `timeScale`。
+            if (entity.archetype != "#TIMESCALE_GROUP" && entity.archetype != "TimeScaleGroup") {
                 continue;
             }
             TimeScaleGroup group;
@@ -719,15 +725,16 @@ private:
             int guard = 0;
             while (!ref.empty() && guard++ < 4096) {
                 const auto it = byName_.find(ref);
-                if (it == byName_.end() || it->second->archetype != "#TIMESCALE_CHANGE") {
+                if (it == byName_.end()
+                    || (it->second->archetype != "#TIMESCALE_CHANGE" && it->second->archetype != "TimeScaleChange")) {
                     break;
                 }
                 const Entity& change = *it->second;
                 TimeScaleChange point;
                 point.beat = change.number("#BEAT", 0.0);
                 point.timescale = change.number("#TIMESCALE", change.number("timeScale", 1.0));
-                point.skip = change.number("#TIMESCALE_SKIP", 0.0);
-                point.ease = static_cast<int>(change.number("#TIMESCALE_EASE", 0.0));
+                point.skip = change.number("#TIMESCALE_SKIP", change.number("timeScaleSkip", 0.0));
+                point.ease = static_cast<int>(change.number("#TIMESCALE_EASE", change.number("timeScaleEase", 0.0)));
                 point.hideNotes = change.number("hideNotes", 0.0) != 0.0;
                 if (!std::isfinite(point.beat) || !std::isfinite(point.timescale) || point.timescale <= 0.0) {
                     warn("timescale 值非法（beat=" + formatNumber(point.beat) + "）已按 1 处理");
@@ -766,7 +773,10 @@ private:
     // 音符所属组在这一刻的速度倍率（没有组 = 1.0）。
     double speedOf(const Entity& entity) const
     {
-        const std::string group = entity.ref("#TIMESCALE_GROUP");
+        std::string group = entity.ref("#TIMESCALE_GROUP");
+        if (group.empty()) {
+            group = entity.ref("timeScaleGroup"); // NextRUSH+ / Cyanvas 的字段名
+        }
         if (group.empty()) {
             return 1.0;
         }
