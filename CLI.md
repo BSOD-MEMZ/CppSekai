@@ -386,6 +386,11 @@ cppsekai [--sus <file.sus>] [--bgm <audio>] [--charts <dir>] [--cover <image>]
 - 顶栏 **删除文件**：选中一首本地已经有文件的曲子时启用，删掉它的谱面 / 音频 / 曲绘 / 元数据
   （含残留的 `.part`），会先弹确认框。文件名用的是下载时那套 helper，所以不会误删别的曲子
 - 下载中显示总进度条 + 当前文件大小，日志在下面；已存在的文件默认跳过
+- **下载源可换**（2026-12-09）：设置 → 数据来源与致谢 → **修改下载源…**，三个镜像
+  根地址都能改（日服 / 国服 / 2D MV），留空 = 默认；「测试」会各拉一个已知文件告诉你
+  哪个通、哪个 403。镜像搬家、或者哪个站把下载器按 UA 封了，玩家自己就能换，不必等发版。
+  存在 `chartdl.json` 的 `jpBase` / `cnBase` / `mvBase`（和默认值一样时存成空 = 继续
+  跟随默认，所以我们换默认镜像时自动生效）。**只换根地址，路径形状由镜像决定。**
 - 命令行也能用（方便脚本化）：
 
 ```bash
@@ -401,13 +406,15 @@ cppsekai [--sus <file.sus>] [--bgm <audio>] [--charts <dir>] [--cover <image>]
 ./build/chartdl.exe --net-test 75       # 指定歌 id
 ```
 
-谱面 / 曲绘 / BGM / MV 各发一个请求，逐条打 URL 和**原始错误**（HTTP 状态或
-winhttp 错误码），外加一行 `[http] tls protocols 0x...` —— TLS1.2 有没有开、
-是不是代理在挡，一眼能看出来。退出码 0 = 全部通过。
+谱面 / 曲绘 / BGM / MV 各发一个请求（用的是**你已经改过的**下载源），逐条打 URL 和
+**原始错误**（HTTP 状态或 winhttp 错误码），外加一行 `[http] tls protocols 0x...` ——
+TLS1.2 有没有开、是不是代理在挡、是不是被镜像按 UA 封了，一眼能看出来。
+退出码 0 = 全部通过。
 
 无头自检开关（配 `--screenshot` 用，见 `.workbuddy/tools/chartdl_*_check.py`）：
 `--select <row>`、`--scroll-detail <n>`（滚「下载内容」列表，日志打
-`[detail] scroll top a -> b`）、`--open-settings`、`--dpi <96|120|144|192>`、
+`[detail] scroll top a -> b`）、`--open-settings`、`--open-sources`（拍「下载源」
+对话框）、`--dpi <96|120|144|192>`、
 `--delete-selected`（按下「删除文件」但不弹确认框，**真删**，务必把 `--out` 指到临时目录）。
 
 文件放到 `<out>/`（默认 `..\charts`），命名和游戏要求一致：谱面 `0374_master.sus`、

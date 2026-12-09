@@ -143,8 +143,14 @@ std::wstring widen(const std::string& text)
     return out;
 }
 
-// Splits "https://host/path" into the pieces WinHTTP wants.
-bool splitUrl(const std::string& url, std::wstring& host, std::wstring& object, bool& secure)
+// Splits "https://host[:port]/path" into the pieces WinHTTP wants.
+//
+// 端口（2026-12-09）：自定义下载源很可能指向自建镜像 / 局域网反代，地址里会带
+// `:8080` 这种东西。以前这里只按 scheme 定 443/80，把 `host:port` 整串当主机名
+// 交给 WinHttpConnect，结果是一个莫名其妙的 `winhttp 87`（ERROR_INVALID_PARAMETER）
+// —— 用户看到的是"测试按钮说失败"，完全猜不到是端口没解析。
+bool splitUrl(const std::string& url, std::wstring& host, std::wstring& object, bool& secure,
+    unsigned short& port)
 {
     const size_t scheme = url.find("://");
     if (scheme == std::string::npos) {
@@ -152,9 +158,23 @@ bool splitUrl(const std::string& url, std::wstring& host, std::wstring& object, 
     }
     secure = url.compare(0, scheme, "https") == 0;
     const size_t pathStart = url.find('/', scheme + 3);
-    const std::string hostPart = pathStart == std::string::npos ? url.substr(scheme + 3)
-                                                                : url.substr(scheme + 3, pathStart - scheme - 3);
+    std::string hostPart = pathStart == std::string::npos ? url.substr(scheme + 3)
+                                                          : url.substr(scheme + 3, pathStart - scheme - 3);
     const std::string pathPart = pathStart == std::string::npos ? "/" : url.substr(pathStart);
+    port = secure ? 443 : 80;
+    // 只有"最后一段冒号后面全是数字"才算端口。IPv6 字面量（`[::1]`）里也有冒号，
+    // 但 `1]` 不是纯数字，所以会原样留在主机名里。
+    const size_t colon = hostPart.rfind(':');
+    if (colon != std::string::npos && colon + 1 < hostPart.size()) {
+        const std::string portText = hostPart.substr(colon + 1);
+        if (portText.find_first_not_of("0123456789") == std::string::npos) {
+            const long value = std::strtol(portText.c_str(), nullptr, 10);
+            if (value > 0 && value <= 65535) {
+                port = static_cast<unsigned short>(value);
+                hostPart.resize(colon);
+            }
+        }
+    }
     host = widen(hostPart);
     object = widen(pathPart);
     return !host.empty();
@@ -229,11 +249,11 @@ bool get(const std::string& url, const std::function<bool(const char*, size_t, l
     std::wstring host;
     std::wstring object;
     bool secure = true;
-    if (!splitUrl(url, host, object, secure)) {
+    unsigned short port = 0;
+    if (!splitUrl(url, host, object, secure, port)) {
         error = "bad url";
         return false;
     }
-    const unsigned short port = secure ? 443 : 80;
     HttpSession& cached = httpSession();
     if (cached.session == nullptr) {
         cached.session = a.open(L"CppSekaiDownloader/1.0", 0, nullptr, nullptr, 0);
@@ -566,6 +586,14 @@ struct DlSettings
     bool minimizeToTray = false; // 最小化时也收进托盘
     int threads = 8; // 并发连接数
     std::string outDir;  // remembered output folder (empty = default)
+    // 下载源根地址（2026-12-09）：**空 = 用内置默认**。改这里不用等我们发版 ——
+    // 镜像搬家、某个站按 UA 封了我们、或者玩家自建了一份镜像，都靠这三个字段。
+    // 语义见下面 resolveBases()：末尾的 '/' 会被吃掉，不是 http(s):// 开头就退回默认。
+    // 路径形状（/music/music_score/、/music/long/、/music/jacket/、MV 的
+    // original_mv|sekai_mv）不变，否则就不是这个镜像了 —— 这不是"任意 URL 模板"。
+    std::string jpBase; // 日服镜像根，默认 sekai-jp-assets
+    std::string cnBase; // 国服镜像根，默认 sekai-cn-assets
+    std::string mvBase; // 2D MV 根，默认 exmeaning 的 live/2dmode
 };
 
 fs::path settingsPath()
@@ -589,6 +617,9 @@ void loadDlSettings(DlSettings& settings)
         settings.minimizeToTray = doc.value("minimizeToTray", settings.minimizeToTray);
         settings.threads = doc.value("threads", settings.threads);
         settings.outDir = doc.value("outDir", settings.outDir);
+        settings.jpBase = doc.value("jpBase", settings.jpBase);
+        settings.cnBase = doc.value("cnBase", settings.cnBase);
+        settings.mvBase = doc.value("mvBase", settings.mvBase);
     } catch (...) {
         // malformed: keep the defaults
     }
@@ -604,6 +635,17 @@ void saveDlSettings(const DlSettings& settings)
     doc["minimizeToTray"] = settings.minimizeToTray;
     doc["threads"] = settings.threads;
     doc["outDir"] = settings.outDir;
+    // 自定义源只在**真的填了**才写进文件：默认值不落盘，这样以后我们换默认镜像
+    // （比如 sekai.best 也搬家）时，没动过这一项的玩家会自动跟上新默认。
+    if (!settings.jpBase.empty()) {
+        doc["jpBase"] = settings.jpBase;
+    }
+    if (!settings.cnBase.empty()) {
+        doc["cnBase"] = settings.cnBase;
+    }
+    if (!settings.mvBase.empty()) {
+        doc["mvBase"] = settings.mvBase;
+    }
     std::ofstream file(settingsPath(), std::ios::binary);
     if (file) {
         file << doc.dump(2) << std::endl;
@@ -835,6 +877,8 @@ void note(const std::string& text)
 
 std::mutex gJobMutex;
 std::vector<Job> gJobs;
+// 403 = "这个镜像不让我们下"，一条日志就够（整批失败时会刷屏）。见 worker()。
+std::atomic<bool> gShowedSourceTip{false};
 std::atomic<bool> gCancel{false};
 std::atomic<bool> gRunning{false};
 // How many workers are still alive. gRunning may only drop to false when the
@@ -937,19 +981,74 @@ fs::path sidecarPath(const fs::path& dir, int id)
 // 它现在对我们必 403，日志里看到 unipjsk + `HTTP 403` 就说明规则还在。
 // ---------------------------------------------------------------------------
 constexpr int kCnIdMin = 10000;
-constexpr const char* kCnAssetBase = "https://storage.sekai.best/sekai-cn-assets";
-constexpr const char* kJpAssetBase = "https://storage.sekai.best/sekai-jp-assets";
+
+// ---- 可配置的下载源（2026-12-09）--------------------------------------------
+// 上面那两段"换源史"的教训：源写死的时候，镜像一变玩家就只能干等我们发版。
+// 所以三个根地址都可以在 设置 → 数据来源与致谢 → 修改下载源… 里改，落在
+// chartdl.json 的 jpBase / cnBase / mvBase（**空 = 用下面的默认值**）。
+//
+// 只换"根"，不换路径形状：`/music/music_score/<id4>_01/<diff>.txt`、
+// `/music/long/<asset>/<asset>.mp3`、`/music/jacket/<stem>/<stem>.png`、
+// MV 的 `/original_mv/<id4>/<id4>.mp4` 这些是镜像自己的目录约定。真到了要改
+// 路径的那一步，那就是又换了一个站，该动的是 URL 函数，不是这个字段。
+constexpr const char* kDefaultJpBase = "https://storage.sekai.best/sekai-jp-assets";
+constexpr const char* kDefaultCnBase = "https://storage.sekai.best/sekai-cn-assets";
+constexpr const char* kDefaultMvBase = "https://storage.exmeaning.com/sekai-jp-assets/live/2dmode";
+
+struct SourceBases
+{
+    std::string jp;
+    std::string cn;
+    std::string mv;
+};
+
+// 真正生效的那一份。只在 UI 线程写（启动时一次、设置里按确定时一次），
+// 也只在 UI 线程读（queueSong 拼 URL、--net-test 探测）；工作线程拿的都是
+// 已经拼好的 URL 字符串，所以这里不需要加锁。
+SourceBases gBases{kDefaultJpBase, kDefaultCnBase, kDefaultMvBase};
+
+// 用户填的根地址：去掉首尾空白和结尾的 '/'；不是 http(s):// 开头就当成没填。
+std::string normalizeBase(const std::string& raw, const char* fallback)
+{
+    const std::size_t begin = raw.find_first_not_of(" \t\r\n");
+    const std::size_t end = raw.find_last_not_of(" \t\r\n");
+    if (begin == std::string::npos) {
+        return fallback;
+    }
+    std::string out = raw.substr(begin, end - begin + 1);
+    while (!out.empty() && out.back() == '/') {
+        out.pop_back();
+    }
+    if (out.rfind("http://", 0) != 0 && out.rfind("https://", 0) != 0) {
+        return fallback;
+    }
+    return out;
+}
+
+SourceBases resolveBases(const DlSettings& settings)
+{
+    return {normalizeBase(settings.jpBase, kDefaultJpBase),
+        normalizeBase(settings.cnBase, kDefaultCnBase),
+        normalizeBase(settings.mvBase, kDefaultMvBase)};
+}
+
+// 把 chartdl.json 里的（可能是空的）自定义源变成实际地址。启动时和设置窗口
+// 按确定时各调一次；改源只影响**之后**排进队列的任务，正在下的不动。
+// 不打日志：调用点自己决定打不打（main 打一次就够，GUI 那条路会经过 main）。
+void applyBases(const DlSettings& settings)
+{
+    gBases = resolveBases(settings);
+}
 
 // 主源：日服走 JP 镜像、国服独占走 CN 镜像，两边的目录布局一样。
-const char* assetBase(int id)
+const std::string& assetBase(int id)
 {
-    return id >= kCnIdMin ? kCnAssetBase : kJpAssetBase;
+    return id >= kCnIdMin ? gBases.cn : gBases.jp;
 }
 
 std::string chartUrl(const Song& song, const char* diff)
 {
-    return std::string(assetBase(song.id)) + "/music/music_score/" + id4(song.id) + "_01/" + diff
-        + ".txt";
+    return assetBase(song.id) + "/music/music_score/" + id4(song.id) + "_01/" + diff + ".txt";
 }
 
 // 老的 unipjsk 谱面地址（对下载器 UA 必 403，只当兜底；CN 歌它没有）。
@@ -964,7 +1063,7 @@ std::string chartUrlLegacy(const Song& song, const char* diff)
 std::string audioUrl(const VocalVersion& version, int id)
 {
     const std::string asset = version.asset.empty() ? id4(id) + "_01" : version.asset;
-    return std::string(assetBase(id)) + "/music/long/" + asset + "/" + asset + ".mp3";
+    return assetBase(id) + "/music/long/" + asset + "/" + asset + ".mp3";
 }
 
 std::string audioUrlLegacy(const VocalVersion& version, int id)
@@ -984,14 +1083,13 @@ std::string audioUrlLegacy(const VocalVersion& version, int id)
 std::string mvUrl(const Song& song, bool sekai, const char* ext)
 {
     const char* sub = sekai ? "sekai_mv" : "original_mv";
-    return std::string("https://storage.exmeaning.com/sekai-jp-assets/live/2dmode/") + sub
-        + "/" + id4(song.id) + "/" + id4(song.id) + ext;
+    return gBases.mv + "/" + sub + "/" + id4(song.id) + "/" + id4(song.id) + ext;
 }
 
 std::string jacketUrl(const Song& song)
 {
     const std::string stem = jacketStem(song.jacket, song.id);
-    return std::string(assetBase(song.id)) + "/music/jacket/" + stem + "/" + stem + ".png";
+    return assetBase(song.id) + "/music/jacket/" + stem + "/" + stem + ".png";
 }
 
 // 老的 unipjsk 曲绘地址（同上，只当兜底；CN 歌它没有）。
@@ -1311,6 +1409,13 @@ void worker()
                     // 403" 到底是镜像给的还是 TLS 谈不下来根本分不清（403 是
                     // 换源兜底那条 URL 报的也很常见）。
                     note("[http] " + targetUrl + " -> " + error);
+                    // 403 只提示一次：这是"镜像不让我们下"（最常见就是按 UA 封），
+                    // 唯一能自救的动作是换源 —— 而换源入口在设置里，用户不一定知道
+                    // 有它（2026-12-09 加自定义下载源时就为这个场景）。
+                    if (error.rfind("HTTP 403", 0) == 0 && !gShowedSourceTip.exchange(true)) {
+                        note("[tip] 403 = 这个镜像拒绝本工具（可能按 UA 封了）。可以换一个镜像："
+                             "设置 → 数据来源与致谢 → 修改下载源…（或者用 --net-test 看是哪条挂了）");
+                    }
                 }
                 if (!ok && error.rfind("HTTP ", 0) == 0) {
                     break;
@@ -1467,6 +1572,8 @@ void printUsage()
         "                                          the system DPI)\n"
         "              [--open-settings]         also open the settings window\n"
         "                                          (headless layout check)\n"
+        "              [--open-sources]          same, for the 下载源 dialog\n"
+        "                                          (headless layout check)\n"
         "              [--select <row>]          select a song row first (headless\n"
         "                                          check for the right-hand panel)\n"
         "              [--delete-selected]       press 删除文件 on that row, with no\n"
@@ -1476,7 +1583,9 @@ void printUsage()
         "Source: charts / BGM / jackets from storage.sekai.best\n"
         "        (sekai-jp-assets / sekai-cn-assets); 2D MV from\n"
         "        storage.exmeaning.com. assets.unipjsk.com is only a fallback\n"
-        "        now - it answers 403 to this tool's User-Agent.\n");
+        "        now - it answers 403 to this tool's User-Agent.\n"
+        "        All three roots are editable in 设置 → 修改下载源… (chartdl.json:\n"
+        "        jpBase / cnBase / mvBase, empty = the defaults above).\n");
 }
 
 // `--net-test [<songId>]`：把谱面 / 曲绘 / BGM / MV 各试一遍，逐条打 URL + 结果。
@@ -1562,7 +1671,10 @@ int runNetTest(int songId)
                     "                                    DefaultSecureProtocols）后重启\n"
                     "        403 但 TLS 正常          -> 多半是系统代理在挡，\n"
                     "                                    试试 netsh winhttp reset proxy\n"
-                    "        winhttp 12175 / 12157    -> TLS 握手被拒（同上第一条）\n");
+                    "        winhttp 12175 / 12157    -> TLS 握手被拒（同上第一条）\n"
+                    "        换个镜像                 -> 设置 → 修改下载源…（自检和真实下载\n"
+                    "                                    用同一套地址；也可以直接改 chartdl.json 的\n"
+                    "                                    jpBase / cnBase / mvBase）\n");
     }
     std::fflush(stdout);
     return failed == 0 ? 0 : 1;
@@ -1644,6 +1756,19 @@ namespace
     constexpr int kIdSetOk = 1204;
     constexpr int kIdSetCancel = 1205;
     constexpr int kIdSetThreads = 1207;
+    constexpr int kIdSetSources = 1208;
+
+    // 下载源窗口（2026-12-09）。1310 起：1300/1301 是托盘菜单的 id。
+    constexpr int kIdSrcJp = 1310;
+    constexpr int kIdSrcCn = 1311;
+    constexpr int kIdSrcMv = 1312;
+    constexpr int kIdSrcTest = 1313;
+    constexpr int kIdSrcReset = 1314;
+    constexpr int kIdSrcOk = 1315;
+    constexpr int kIdSrcCancel = 1316;
+    constexpr int kIdSrcStatus = 1317;
+    // 「测试」跑在工作线程上（一个死镜像能把连接超时耗到十几秒），跑完用它回来。
+    constexpr UINT kMsgSrcTested = WM_APP + 42;
 
     // Tray callback + the balloon the worker thread asks for. The tray icon
     // never calls back with the parent disabled, so WM_APP + 1 is free.
@@ -2569,6 +2694,8 @@ namespace
     HWND gSetMinTray = nullptr;
     HWND gSetThreads = nullptr;
     HFONT gSetFont = nullptr;
+    // 定义在 settingsProc 之后，这里先声明（「修改下载源…」按钮要调它）。
+    void openSourcesWindow(HWND owner);
 
     LRESULT CALLBACK settingsProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
     {
@@ -2595,9 +2722,11 @@ namespace
                 const int group2H = dp(102);
                 // The credits band. Everything this program downloads comes off
                 // third-party mirrors, so say who they are instead of leaving
-                // the source buried in CHARTS.md only.
+                // the source buried in CHARTS.md only. 2026-12-09: 这一组底下多了
+                // 一颗「修改下载源…」—— 镜像搬家 / 被封时的唯一自救入口（见
+                // sourcesProc），所以组高从 118 抬到 152。
                 const int group3Y = group2Y + group2H + dp(12);
-                const int group3H = dp(118);
+                const int group3H = dp(152);
                 const int buttonY = group3Y + group3H + dp(16);
                 create(L"BUTTON", L"关闭窗口时", BS_GROUPBOX, -1, left, group1Y, width, group1H);
                 gSetCloseExit = create(L"BUTTON", L"退出程序", BS_AUTORADIOBUTTON | WS_GROUP,
@@ -2631,6 +2760,9 @@ namespace
                 credit(1, L"BGM/曲绘：sekai.best（unipjsk 兜底）");
                 credit(2, L"2D MV：exmeaning（storage.exmeaning.com）");
                 credit(3, L"感谢以上镜像站，以及 sekai-world 的 master 镜像。");
+                // 自定义源：镜像搬家 / 按 UA 封了本工具时，玩家自己能换（2026-12-09）。
+                create(L"BUTTON", L"修改下载源…", BS_PUSHBUTTON, kIdSetSources, left + dp(14),
+                    group3Y + dp(114), dp(180), dp(28));
 
                 create(L"BUTTON", L"确定", BS_DEFPUSHBUTTON, kIdSetOk, dp(20), buttonY, dp(120), dp(30));
                 create(L"BUTTON", L"取消", BS_PUSHBUTTON, kIdSetCancel, dp(152), buttonY, dp(120), dp(30));
@@ -2664,6 +2796,10 @@ namespace
             }
             case WM_COMMAND: {
                 const int id = LOWORD(wParam);
+                if (id == kIdSetSources) {
+                    openSourcesWindow(hwnd);
+                    return 0;
+                }
                 if (id == kIdSetOk) {
                     gDlSettings.closeAction =
                         SendMessageW(gSetCloseTray, BM_GETCHECK, 0, 0) == BST_CHECKED ? 1 : 0;
@@ -2742,6 +2878,235 @@ namespace
         EnableWindow(parent, FALSE);
         ShowWindow(gSettingsWindow, SW_SHOW);
         SetForegroundWindow(gSettingsWindow);
+    }
+
+    // -----------------------------------------------------------------------
+    // 下载源窗口（2026-12-09）
+    //
+    // 为什么要单独一个窗口，而不是塞进设置窗：设置窗已经 414dp 高、还没有滚动条，
+    // 高 DPI 下再长两行就可能顶出 768 的屏幕；这里也正好多出空间放说明和「测试」。
+    //
+    // 语义：编辑框里显示**当前生效**的地址；和默认值一样时确定后存成空
+    // （= 继续跟随默认），所以以后我们换默认镜像，没动过这一项的玩家自动跟上。
+    // 空的（或清空后再确定的）= 默认。只换根，路径形状由镜像自己的目录约定决定。
+    //
+    // 模态方式与设置窗一致：禁用 owner，关窗时用 GetWindow(GW_OWNER) 放开 ——
+    // GetParent() 对"有 owner 的顶层窗口"返回 0，这个坑 settingsProc 里踩过。
+    // -----------------------------------------------------------------------
+    HWND gSourcesWindow = nullptr;
+    HWND gSrcJp = nullptr;
+    HWND gSrcCn = nullptr;
+    HWND gSrcMv = nullptr;
+    HWND gSrcStatus = nullptr;
+    std::mutex gSrcTestMutex;
+    std::wstring gSrcTestResult;
+    std::atomic<bool> gSrcTesting{false};
+
+    std::wstring readEditText(HWND edit)
+    {
+        const int length = GetWindowTextLengthW(edit);
+        std::wstring text(static_cast<std::size_t>(length) + 1, L'\0');
+        const int copied = GetWindowTextW(edit, text.data(), length + 1);
+        text.resize(static_cast<std::size_t>(std::clamp(copied, 0, length)));
+        return text;
+    }
+
+    // 下载源能不能用：拉一个已知存在的小文件，返回给人看的一行
+    // （成功带字节数，失败带原始错误，比如 HTTP 403 / winhttp 12175）。
+    std::wstring probeSource(const std::string& base, const std::string& path)
+    {
+        std::string error;
+        std::size_t bytes = 0;
+        const bool ok = http::get(base + path,
+            [&](const char* data, size_t len, long long, long long) {
+                (void)data;
+                bytes += len;
+                return true;
+            },
+            error);
+        return ok ? L"OK " + std::to_wstring(bytes) + L" B" : widen(error);
+    }
+
+    // 「测试」跑在工作线程：一个已经死掉的镜像能把连接超时耗到十几秒，卡住 UI 不行。
+    // 结果写到 gSrcTestResult，再 PostMessage 回来（跨线程不碰控件）。
+    void startSourceTest(HWND hwnd)
+    {
+        if (gSrcTesting.exchange(true)) {
+            return;
+        }
+        EnableWindow(GetDlgItem(hwnd, kIdSrcTest), FALSE);
+        SetWindowTextW(gSrcStatus, L"测试中…（每个源拉一个已知文件）");
+        // 用编辑框里**现在**的文字，不必先按确定。
+        const std::string jp = normalizeBase(toUtf8(readEditText(gSrcJp)), kDefaultJpBase);
+        const std::string cn = normalizeBase(toUtf8(readEditText(gSrcCn)), kDefaultCnBase);
+        const std::string mv = normalizeBase(toUtf8(readEditText(gSrcMv)), kDefaultMvBase);
+        std::thread([hwnd, jp, cn, mv] {
+            std::wstring report = L"日服 " + probeSource(jp, "/music/music_score/0138_01/master.txt");
+            report += L" ／ 国服 " + probeSource(cn, "/music/music_score/11017_01/master.txt");
+            report += L"\nMV " + probeSource(mv, "/background/default/default.png");
+            {
+                std::lock_guard<std::mutex> lock(gSrcTestMutex);
+                gSrcTestResult = std::move(report);
+            }
+            PostMessageW(hwnd, kMsgSrcTested, 0, 0);
+        }).detach();
+    }
+
+    // 编辑框 -> 要存的值。空 = 默认；和默认一致也存空（继续跟随默认）；
+    // 不是 http(s):// 开头 -> bad = true，界面提示，不写盘。
+    std::string takeBase(const std::wstring& raw, const char* fallback, bool& bad)
+    {
+        const std::string text = toUtf8(raw);
+        if (text.find_first_not_of(" \t\r\n") == std::string::npos) {
+            return {};
+        }
+        const std::string value = normalizeBase(text, "");
+        if (value.empty()) {
+            bad = true;
+            return {};
+        }
+        return value == fallback ? std::string() : value;
+    }
+
+    LRESULT CALLBACK sourcesProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
+    {
+        switch (message) {
+            case WM_CREATE: {
+                auto create = [&](const wchar_t* cls, const wchar_t* text, DWORD style, int id,
+                                  int x, int y, int w, int h) {
+                    HWND control = CreateWindowExW(0, cls, text, WS_CHILD | WS_VISIBLE | style, x, y,
+                        w, h, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), nullptr, nullptr);
+                    SendMessageW(control, WM_SETFONT,
+                        reinterpret_cast<WPARAM>(gSetFont != nullptr ? gSetFont : gFont), TRUE);
+                    return control;
+                };
+                const int left = dp(20);
+                const int width = dp(480);
+                const int groupY = dp(16);
+                const int groupH = dp(190);
+                create(L"BUTTON", L"下载源（镜像根地址）", BS_GROUPBOX, -1, left, groupY, width, groupH);
+                auto row = [&](int index, const wchar_t* label, int id, const std::string& value) {
+                    create(L"STATIC", label, SS_LEFT, -1, left + dp(14),
+                        groupY + dp(26) + index * dp(30), dp(60), dp(20));
+                    return create(L"EDIT", widen(value).c_str(), WS_BORDER | ES_LEFT | ES_AUTOHSCROLL,
+                        id, left + dp(80), groupY + dp(22) + index * dp(30), width - dp(94), dp(24));
+                };
+                gSrcJp = row(0, L"日服镜像", kIdSrcJp, gBases.jp);
+                gSrcCn = row(1, L"国服镜像", kIdSrcCn, gBases.cn);
+                gSrcMv = row(2, L"2D MV 根", kIdSrcMv, gBases.mv);
+                create(L"STATIC",
+                    L"留空 = 用默认镜像。改完先点「测试」。只换根地址，路径形状由镜像决定。",
+                    SS_LEFT, -1, left + dp(14), groupY + dp(118), width - dp(28), dp(20));
+                gSrcStatus = create(L"STATIC", L"", SS_LEFT, kIdSrcStatus, left + dp(14),
+                    groupY + dp(142), width - dp(28), dp(40));
+
+                const int buttonY = groupY + groupH + dp(14);
+                create(L"BUTTON", L"测试", BS_PUSHBUTTON, kIdSrcTest, left, buttonY, dp(96), dp(30));
+                create(L"BUTTON", L"恢复默认", BS_PUSHBUTTON, kIdSrcReset, left + dp(104), buttonY,
+                    dp(110), dp(30));
+                create(L"BUTTON", L"确定", BS_DEFPUSHBUTTON, kIdSrcOk, left + width - dp(210),
+                    buttonY, dp(100), dp(30));
+                create(L"BUTTON", L"取消", BS_PUSHBUTTON, kIdSrcCancel, left + width - dp(104),
+                    buttonY, dp(104), dp(30));
+                RECT want{0, 0, dp(520), buttonY + dp(30) + dp(16)};
+                const DWORD style = static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_STYLE));
+                AdjustWindowRectEx(&want, style, FALSE,
+                    static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_EXSTYLE)));
+                SetWindowPos(hwnd, nullptr, 0, 0, want.right - want.left, want.bottom - want.top,
+                    SWP_NOMOVE | SWP_NOZORDER);
+                return 0;
+            }
+            case WM_COMMAND: {
+                const int id = LOWORD(wParam);
+                if (id == kIdSrcTest) {
+                    startSourceTest(hwnd);
+                    return 0;
+                }
+                if (id == kIdSrcReset) {
+                    // 恢复默认 = 把默认地址填回编辑框；确定时它们与默认一致，会存成空。
+                    SetWindowTextW(gSrcJp, widen(kDefaultJpBase).c_str());
+                    SetWindowTextW(gSrcCn, widen(kDefaultCnBase).c_str());
+                    SetWindowTextW(gSrcMv, widen(kDefaultMvBase).c_str());
+                    return 0;
+                }
+                if (id == kIdSrcOk) {
+                    bool bad = false;
+                    const std::string jp = takeBase(readEditText(gSrcJp), kDefaultJpBase, bad);
+                    const std::string cn = takeBase(readEditText(gSrcCn), kDefaultCnBase, bad);
+                    const std::string mv = takeBase(readEditText(gSrcMv), kDefaultMvBase, bad);
+                    if (bad) {
+                        MessageBoxW(hwnd,
+                            L"地址要以 http:// 或 https:// 开头。\n留空 = 用默认镜像。",
+                            L"下载源", MB_OK | MB_ICONWARNING);
+                        SetForegroundWindow(hwnd);
+                        return 0;
+                    }
+                    gDlSettings.jpBase = jp;
+                    gDlSettings.cnBase = cn;
+                    gDlSettings.mvBase = mv;
+                    applyBases(gDlSettings);
+                    saveDlSettings(gDlSettings);
+                    logLine("[cfg] sources saved jp=" + gBases.jp + " cn=" + gBases.cn
+                        + " mv=" + gBases.mv);
+                    DestroyWindow(hwnd);
+                    return 0;
+                }
+                if (id == kIdSrcCancel || id == IDCANCEL) {
+                    DestroyWindow(hwnd);
+                    return 0;
+                }
+                return 0;
+            }
+            case kMsgSrcTested: {
+                std::wstring report;
+                {
+                    std::lock_guard<std::mutex> lock(gSrcTestMutex);
+                    report = gSrcTestResult;
+                }
+                gSrcTesting.store(false);
+                SetWindowTextW(gSrcStatus, report.c_str());
+                EnableWindow(GetDlgItem(hwnd, kIdSrcTest), TRUE);
+                logLine("[cfg] source test " + toUtf8(report));
+                return 0;
+            }
+            case WM_CLOSE:
+                DestroyWindow(hwnd);
+                return 0;
+            case WM_DESTROY:
+                if (HWND owner = GetWindow(hwnd, GW_OWNER)) {
+                    EnableWindow(owner, TRUE);
+                    SetForegroundWindow(owner);
+                }
+                gSourcesWindow = nullptr;
+                gSrcJp = gSrcCn = gSrcMv = gSrcStatus = nullptr;
+                // 测试线程可能还在跑：放开标记，让下一次打开能再点（它 PostMessage 的
+                // 是已经销毁的那个 HWND，Windows 不会把它投给新窗口）。
+                gSrcTesting.store(false);
+                return 0;
+            default:
+                break;
+        }
+        return DefWindowProcW(hwnd, message, wParam, lParam);
+    }
+
+    void openSourcesWindow(HWND owner)
+    {
+        if (gSourcesWindow != nullptr) {
+            showMainWindow(gSourcesWindow);
+            return;
+        }
+        RECT ownerRect{};
+        GetWindowRect(owner, &ownerRect);
+        gSourcesWindow = CreateWindowExW(WS_EX_DLGMODALFRAME, L"CppSekaiChartDlSources",
+            L"下载源", WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
+            ownerRect.left + dp(40), ownerRect.top + dp(40), dp(520), dp(300), owner, nullptr,
+            GetModuleHandleW(nullptr), nullptr);
+        if (gSourcesWindow == nullptr) {
+            return;
+        }
+        EnableWindow(owner, FALSE);
+        ShowWindow(gSourcesWindow, SW_SHOW);
+        SetForegroundWindow(gSourcesWindow);
     }
 
     void updateDetailPanel(int songIndex);
@@ -3740,10 +4105,12 @@ namespace
 
     int runGui(fs::path outDir, const std::string& screenshotPath, double screenshotTime,
         bool openSettingsAtStart = false, int selectRow = -1, int scrollNotches = 0,
-        bool deleteSelection = false)
+        bool deleteSelection = false, bool openSourcesAtStart = false)
     {
         gOutDir = outDir.native();
         loadDlSettings(gDlSettings);
+        applyBases(gDlSettings);
+        note("[cfg] bases jp=" + gBases.jp + " cn=" + gBases.cn + " mv=" + gBases.mv);
         gDownloadThreads.store(gDlSettings.threads);
         // DPI before anything else: the window size below and every layout number
         // that follows are scaled by it (dp()). WM_CREATE re-asserts the value for
@@ -3784,6 +4151,18 @@ namespace
             settingsClass.lpszClassName = L"CppSekaiChartDlSettings";
             settingsClass.hIcon = appIcon();
             RegisterClassExW(&settingsClass);
+        }
+        // 下载源窗口（2026-12-09），同样的理由。
+        {
+            WNDCLASSEXW sourcesClass{};
+            sourcesClass.cbSize = sizeof(sourcesClass);
+            sourcesClass.lpfnWndProc = sourcesProc;
+            sourcesClass.hInstance = GetModuleHandleW(nullptr);
+            sourcesClass.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+            sourcesClass.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1);
+            sourcesClass.lpszClassName = L"CppSekaiChartDlSources";
+            sourcesClass.hIcon = appIcon();
+            RegisterClassExW(&sourcesClass);
         }
 
         WNDCLASSEXW windowClass{};
@@ -3875,6 +4254,16 @@ namespace
         if (openSettingsAtStart) {
             openSettingsWindow(hwnd);
         }
+        if (openSourcesAtStart) {
+            // --open-sources 无头检查用：设置窗里那颗按钮也是这条路径，但直接开
+            // 省得模拟一次点击（无头截图没有输入注入）。
+            if (gSettingsWindow == nullptr) {
+                openSettingsWindow(hwnd);
+            }
+            if (gSettingsWindow != nullptr) {
+                openSourcesWindow(gSettingsWindow);
+            }
+        }
 
         const ULONGLONG start = GetTickCount64();
         MSG message{};
@@ -3888,10 +4277,15 @@ namespace
             }
             if (!screenshotPath.empty()
                 && static_cast<double>(GetTickCount64() - start) / 1000.0 >= screenshotTime) {
-                // With --open-settings the thing worth a picture is that window,
-                // not the main one behind it.
-                saveWindowPng(openSettingsAtStart && gSettingsWindow != nullptr ? gSettingsWindow : hwnd,
-                    screenshotPath);
+                // 打开着哪个对话框就拍哪个：--open-sources 拍下载源窗，
+                // --open-settings 拍设置窗，否则拍主窗口。
+                HWND target = hwnd;
+                if (gSourcesWindow != nullptr) {
+                    target = gSourcesWindow;
+                } else if (openSettingsAtStart && gSettingsWindow != nullptr) {
+                    target = gSettingsWindow;
+                }
+                saveWindowPng(target, screenshotPath);
                 break;
             }
             MsgWaitForMultipleObjects(0, nullptr, FALSE, 30, QS_ALLINPUT);
@@ -3964,6 +4358,7 @@ int main(int argc, char** argv)
     std::string screenshotPath;
     double screenshotTime = 1.0;
     bool openSettingsAtStart = false;
+    bool openSourcesAtStart = false;
     int selectRow = -1;
     int scrollNotches = 0;
     bool deleteSelection = false;
@@ -4034,6 +4429,9 @@ int main(int argc, char** argv)
             // Headless layout check: the settings window is otherwise only
             // reachable by clicking 设置…, which a --screenshot run cannot do.
             openSettingsAtStart = true;
+        } else if (arg == "--open-sources") {
+            // 同上，拍那张「下载源」对话框（2026-12-09 加的）。
+            openSourcesAtStart = true;
         } else if (arg == "--no-jacket") {
             wantJacket = false;
         } else if (arg == "--no-sidecar") {
@@ -4070,6 +4468,20 @@ int main(int argc, char** argv)
     }
 
     loadData();
+    // 下载源（2026-12-09）：**所有模式都要走用户配好的源** —— 尤其是 --net-test，
+    // 它就是在 GUI 之外排查问题用的，如果它跑默认地址、真实下载跑自定义地址，
+    // "自检一切正常但下不动"会变成新的假象。必须在 netTest 那条 return 之前。
+    // GUI 那条路在 runGui 里会再读一次同一个文件，读多一次没有副作用。
+    {
+        DlSettings cliSettings;
+        loadDlSettings(cliSettings);
+        applyBases(cliSettings);
+        // --list 的输出是给脚本 / 管道吃的（CLI.md 里的筛选就是 grep 它），不往里掺行；
+        // 只有真要发请求的模式才打这一行。GUI 那边由 runGui 自己打。
+        if (netTest || !downloadIds.empty()) {
+            note("[cfg] bases jp=" + gBases.jp + " cn=" + gBases.cn + " mv=" + gBases.mv);
+        }
+    }
     if (netTest) {
         return runNetTest(netTestSong > 0 ? netTestSong : 138);
     }
@@ -4164,5 +4576,5 @@ int main(int argc, char** argv)
     }
 
     return runGui(outDir, screenshotPath, screenshotTime, openSettingsAtStart, selectRow,
-        scrollNotches, deleteSelection);
+        scrollNotches, deleteSelection, openSourcesAtStart);
 }

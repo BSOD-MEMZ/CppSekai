@@ -189,3 +189,73 @@ XML / nginx 的 403 页），所以是 WAF 规则，不是存储桶权限。**�
 这也意味着"下载器被拦、同一台机器 curl 能下"是可复现的 —— 排查时先看 exe 里的 UA，
 别再去猜 TLS。
 
+### 2026-12-09（第二轮）：下载源可配置 —— 不让同一个坑再踩一次
+
+上一节那个 403 的根子是**地址写死在 exe 里**：镜像一变（搬家 / 封 UA / 换目录），
+玩家除了等我们发版什么都做不了。所以这一轮把三个根地址做成可配置的。
+
+**入口**：设置 → 数据来源与致谢 → **修改下载源…**（`kIdSetSources`）→ 独立的小窗口
+（`sourcesProc`，类名 `CppSekaiChartDlSources`）。三个编辑框：
+
+| 字段 | 默认 | 管什么 |
+|---|---|---|
+| 日服镜像 | `https://storage.sekai.best/sekai-jp-assets` | id < 10000 的谱面 / BGM / 曲绘 |
+| 国服镜像 | `https://storage.sekai.best/sekai-cn-assets` | id ≥ 10000 的同上 |
+| 2D MV 根 | `https://storage.exmeaning.com/sekai-jp-assets/live/2dmode` | `original_mv` / `sekai_mv` |
+
+**为什么是独立窗口而不是塞进设置窗**：设置窗已经 414dp 高、还没有滚动条（`settingsProc`
+是纯绝对布局），再长两行在 150% DPI + 768 高的屏幕上就会顶出去。独立窗口还多出空间放
+说明和「测试」。代价是「数据来源与致谢」组高 118 → 152，多一颗入口按钮。
+
+**语义**（`normalizeBase` / `takeBase` / `resolveBases`）：
+
+- 编辑框里显示**当前生效**的地址（默认或自定义）；留空 = 默认。
+- 去掉首尾空白、吃掉结尾的 `/`；**必须以 `http://` 或 `https://` 开头**，否则弹一句
+  警告、什么都不写（不静默改成默认，否则用户以为存上了）。
+- 和默认值一致时**存成空**（`chartdl.json` 里干脆不写这个键）。这样以后我们换默认镜像，
+  没动过这一项的玩家自动跟上 —— 这就是 `saveDlSettings` 里那三个 `if (!empty)` 的理由。
+- **只换根，不换路径形状**。`/music/music_score/<id4>_01/<diff>.txt` 这些是镜像自己的
+  目录约定；真到了要改路径的程度就是又换了一个站，该动 `chartUrl` 那组函数。
+- 改源只影响**之后**排进队列的任务：URL 在 `queueSong` 里就拼成字符串存进 `Job` 了，
+  工作线程只管把那个字符串拉下来，所以不需要锁，也不会把下一半的任务拉成两个源。
+
+**「测试」按钮**（`startSourceTest`）：
+
+- 三个源各拉一个**已知存在**的小文件：日服 `0138_01/master.txt`（79 KB）、国服
+  `11017_01/master.txt`（390 KB）、MV `background/default/default.png`（917 KB），
+  结果一行写进窗口里的 `kIdSrcStatus`，同时进日志 `[cfg] source test …`。
+- **跑在工作线程上**：一个死镜像能把 WinHTTP 的连接超时耗到十几秒（会话超时是
+  15/15/30/30 秒，见 `http::get`），在 UI 线程上同步跑就是整窗假死。线程把结果写进
+  `gSrcTestResult`（`gSrcTestMutex` 保护）再 `PostMessage(kMsgSrcTested)` 回来 ——
+  跨线程不碰控件。窗口提前关掉也没事：PostMessage 打的是已经销毁的 HWND，Windows
+  不会把它投给下一次打开的新窗口。
+- 用的是**编辑框里现在的文字**，不必先按确定（所以改错地址也能当场试出来）。
+
+**失败时的指路**：`worker()` 里第一条 `HTTP 403` 会额外打一行
+`[tip] 403 = 这个镜像拒绝本工具…可以换一个镜像：设置 → 数据来源与致谢 → 修改下载源…`
+（`gShowedSourceTip` 保证整批只打一次，否则整首几十个文件会把日志刷满）。
+
+**无头检查**：`chartdl.exe --open-sources --screenshot x.png` —— 先在主窗口上开设置窗、
+再开下载源窗，抓图目标是**最上面那个**（`gSourcesWindow` 优先于 `gSettingsWindow`）。
+`--open-sources` 走的是和按钮同一条 `openSourcesWindow`，所以拍到的就是玩家看到的。
+
+**顺手修的端口**：`splitUrl` 以前只按 scheme 定 443/80，把 `host:8080` 整串当主机名交给
+`WinHttpConnect`，报一个 `winhttp 87`（ERROR_INVALID_PARAMETER）。自定义源最常见的用法就是
+指向自建镜像 / 局域网反代，这类地址基本都带端口 —— 现在 `host[:port]` 会拆开（只有
+"最后一段冒号后面全是数字"才算端口，IPv6 的 `[::1]` 不会被误切）。端到端验过：
+`python -m http.server 8765` + `jpBase=http://127.0.0.1:8765`，测试按钮能拿到文件
+（`国服 OK 17 B`），死端口则给 `winhttp 12029`（连不上），不再是 87。
+
+**验证记录（2026-12-09）**：
+
+- `--net-test` + `jpBase=https://assets.unipjsk.com/startapp` → 三条全 403，日志里
+  `[cfg] bases jp=…` 证明真的走了自定义源（顺带验证了 unipjsk 那条 UA 规则还在）。
+- `--download 138` 同上 → 首条 403 之后打了那行 `[tip]`，之后不再刷。
+- 下载源对话框的「测试」：`build/tmp/src_test_probe.py`（临时脚本，没入库）用
+  `WM_COMMAND` 点那颗按钮、`GetDlgItemTextW` 读状态行，结果
+  `日服 OK 79390 B ／ 国服 OK 389614 B / MV OK 1089025 B`。
+- `--list` 的输出**不掺** `[cfg]` 行（脚本要 grep 它），只有 `--net-test` / `--download`
+  和 GUI 会打。
+
+
+
