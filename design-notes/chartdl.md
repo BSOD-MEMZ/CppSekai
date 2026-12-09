@@ -202,6 +202,13 @@ XML / nginx 的 403 页），所以是 WAF 规则，不是存储桶权限。**�
 | 日服镜像 | `https://storage.sekai.best/sekai-jp-assets` | id < 10000 的谱面 / BGM / 曲绘 |
 | 国服镜像 | `https://storage.sekai.best/sekai-cn-assets` | id ≥ 10000 的同上 |
 | 2D MV 根 | `https://storage.exmeaning.com/sekai-jp-assets/live/2dmode` | `original_mv` / `sekai_mv` |
+| User-Agent | `CppSekaiDownloader/1.0` | 请求头里的 UA（`WinHttpOpen` 那个参数） |
+
+**UA 为什么也要能改**：unipjsk 那次就是按 UA 封的；镜像换成只认浏览器 UA 的 CDN 也一样。
+存成 `chartdl.json` 的 `userAgent`。语义和网址那几个一样（空 = 默认、和默认一致也存空），
+但**它只在会话创建时生效** —— 会话是每线程一个（`HttpSession` 是 `thread_local`），所以
+改完只对**之后新开的下载线程**有效，正在跑的那一批还是老 UA。`--net-test` 每次是新进程，
+改完直接跑就能验。
 
 **为什么是独立窗口而不是塞进设置窗**：设置窗已经 414dp 高、还没有滚动条（`settingsProc`
 是纯绝对布局），再长两行在 150% DPI + 768 高的屏幕上就会顶出去。独立窗口还多出空间放

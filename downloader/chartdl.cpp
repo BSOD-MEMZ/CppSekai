@@ -66,6 +66,13 @@ namespace fs = std::filesystem;
 // layer reports its TLS setup through it.
 void note(const std::string& text);
 
+// User-Agent（2026-12-09 起可以在 设置 → 修改下载源… 里改）。默认就是原来那个；
+// 有的镜像会按 UA 拦人（unipjsk 就是这么封的），也有的只认浏览器 UA。
+// 放在 namespace http 之前：WinHttpOpen 在**会话创建时**才用它，而会话是每线程一个
+// —— 所以改完之后已经在跑的下载不受影响，新排的队列（新线程）才用新值。
+constexpr const char* kDefaultUserAgent = "CppSekaiDownloader/1.0";
+std::string gHttpUserAgent = kDefaultUserAgent;
+
 namespace http
 {
 constexpr unsigned long kSecure = 0x00800000; // WINHTTP_FLAG_SECURE
@@ -256,7 +263,8 @@ bool get(const std::string& url, const std::function<bool(const char*, size_t, l
     }
     HttpSession& cached = httpSession();
     if (cached.session == nullptr) {
-        cached.session = a.open(L"CppSekaiDownloader/1.0", 0, nullptr, nullptr, 0);
+        const std::wstring userAgent = widen(gHttpUserAgent);
+        cached.session = a.open(userAgent.c_str(), 0, nullptr, nullptr, 0);
         if (cached.session == nullptr) {
             error = "WinHttpOpen failed";
             return false;
@@ -594,6 +602,9 @@ struct DlSettings
     std::string jpBase; // 日服镜像根，默认 sekai-jp-assets
     std::string cnBase; // 国服镜像根，默认 sekai-cn-assets
     std::string mvBase; // 2D MV 根，默认 exmeaning 的 live/2dmode
+    // 自定义 User-Agent（2026-12-09）：空 = 内置的 CppSekaiDownloader/1.0。
+    // 镜像按 UA 拦人（unipjsk）时填一个它能接受的，比如 curl/8.0。
+    std::string userAgent;
 };
 
 fs::path settingsPath()
@@ -620,6 +631,7 @@ void loadDlSettings(DlSettings& settings)
         settings.jpBase = doc.value("jpBase", settings.jpBase);
         settings.cnBase = doc.value("cnBase", settings.cnBase);
         settings.mvBase = doc.value("mvBase", settings.mvBase);
+        settings.userAgent = doc.value("userAgent", settings.userAgent);
     } catch (...) {
         // malformed: keep the defaults
     }
@@ -645,6 +657,9 @@ void saveDlSettings(const DlSettings& settings)
     }
     if (!settings.mvBase.empty()) {
         doc["mvBase"] = settings.mvBase;
+    }
+    if (!settings.userAgent.empty()) {
+        doc["userAgent"] = settings.userAgent;
     }
     std::ofstream file(settingsPath(), std::ios::binary);
     if (file) {
@@ -1032,12 +1047,16 @@ SourceBases resolveBases(const DlSettings& settings)
         normalizeBase(settings.mvBase, kDefaultMvBase)};
 }
 
-// 把 chartdl.json 里的（可能是空的）自定义源变成实际地址。启动时和设置窗口
-// 按确定时各调一次；改源只影响**之后**排进队列的任务，正在下的不动。
+// 把 chartdl.json 里的（可能是空的）自定义源 / UA 变成实际生效的值。启动时和
+// 设置窗口按确定时各调一次；改源只影响**之后**排进队列的任务，正在下的不动。
 // 不打日志：调用点自己决定打不打（main 打一次就够，GUI 那条路会经过 main）。
-void applyBases(const DlSettings& settings)
+void applySources(const DlSettings& settings)
 {
     gBases = resolveBases(settings);
+    const std::string& ua = settings.userAgent;
+    const std::size_t begin = ua.find_first_not_of(" \t\r\n");
+    const std::size_t end = ua.find_last_not_of(" \t\r\n");
+    gHttpUserAgent = begin == std::string::npos ? kDefaultUserAgent : ua.substr(begin, end - begin + 1);
 }
 
 // 主源：日服走 JP 镜像、国服独占走 CN 镜像，两边的目录布局一样。
@@ -1767,6 +1786,7 @@ namespace
     constexpr int kIdSrcOk = 1315;
     constexpr int kIdSrcCancel = 1316;
     constexpr int kIdSrcStatus = 1317;
+    constexpr int kIdSrcUa = 1318;
     // 「测试」跑在工作线程上（一个死镜像能把连接超时耗到十几秒），跑完用它回来。
     constexpr UINT kMsgSrcTested = WM_APP + 42;
 
@@ -2884,7 +2904,7 @@ namespace
     // 下载源窗口（2026-12-09）
     //
     // 为什么要单独一个窗口，而不是塞进设置窗：设置窗已经 414dp 高、还没有滚动条，
-    // 高 DPI 下再长两行就可能顶出 768 的屏幕；这里也正好多出空间放说明和「测试」。
+    // 高 DPI 下再长两行就可能顶出 768 的屏幕；这里也正好多出空间放四个输入框和「测试」。
     //
     // 语义：编辑框里显示**当前生效**的地址；和默认值一样时确定后存成空
     // （= 继续跟随默认），所以以后我们换默认镜像，没动过这一项的玩家自动跟上。
@@ -2897,6 +2917,7 @@ namespace
     HWND gSrcJp = nullptr;
     HWND gSrcCn = nullptr;
     HWND gSrcMv = nullptr;
+    HWND gSrcUa = nullptr;
     HWND gSrcStatus = nullptr;
     std::mutex gSrcTestMutex;
     std::wstring gSrcTestResult;
@@ -2968,6 +2989,19 @@ namespace
         return value == fallback ? std::string() : value;
     }
 
+    // UA：只 trim（它不需要是 URL）；空 = 默认，和默认一样也存空。
+    std::string takeAgent(const std::wstring& raw)
+    {
+        const std::string text = toUtf8(raw);
+        const std::size_t begin = text.find_first_not_of(" \t\r\n");
+        if (begin == std::string::npos) {
+            return {};
+        }
+        const std::size_t end = text.find_last_not_of(" \t\r\n");
+        const std::string value = text.substr(begin, end - begin + 1);
+        return value == kDefaultUserAgent ? std::string() : value;
+    }
+
     LRESULT CALLBACK sourcesProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
     {
         switch (message) {
@@ -2983,22 +3017,20 @@ namespace
                 const int left = dp(20);
                 const int width = dp(480);
                 const int groupY = dp(16);
-                const int groupH = dp(190);
-                create(L"BUTTON", L"下载源（镜像根地址）", BS_GROUPBOX, -1, left, groupY, width, groupH);
+                const int groupH = dp(196);
+                create(L"BUTTON", L"下载源 / User-Agent", BS_GROUPBOX, -1, left, groupY, width, groupH);
                 auto row = [&](int index, const wchar_t* label, int id, const std::string& value) {
                     create(L"STATIC", label, SS_LEFT, -1, left + dp(14),
-                        groupY + dp(26) + index * dp(30), dp(60), dp(20));
+                        groupY + dp(26) + index * dp(30), dp(70), dp(20));
                     return create(L"EDIT", widen(value).c_str(), WS_BORDER | ES_LEFT | ES_AUTOHSCROLL,
-                        id, left + dp(80), groupY + dp(22) + index * dp(30), width - dp(94), dp(24));
+                        id, left + dp(90), groupY + dp(22) + index * dp(30), width - dp(104), dp(24));
                 };
                 gSrcJp = row(0, L"日服镜像", kIdSrcJp, gBases.jp);
                 gSrcCn = row(1, L"国服镜像", kIdSrcCn, gBases.cn);
                 gSrcMv = row(2, L"2D MV 根", kIdSrcMv, gBases.mv);
-                create(L"STATIC",
-                    L"留空 = 用默认镜像。改完先点「测试」。只换根地址，路径形状由镜像决定。",
-                    SS_LEFT, -1, left + dp(14), groupY + dp(118), width - dp(28), dp(20));
+                gSrcUa = row(3, L"User-Agent", kIdSrcUa, gHttpUserAgent);
                 gSrcStatus = create(L"STATIC", L"", SS_LEFT, kIdSrcStatus, left + dp(14),
-                    groupY + dp(142), width - dp(28), dp(40));
+                    groupY + dp(154), width - dp(28), dp(34));
 
                 const int buttonY = groupY + groupH + dp(14);
                 create(L"BUTTON", L"测试", BS_PUSHBUTTON, kIdSrcTest, left, buttonY, dp(96), dp(30));
@@ -3027,6 +3059,7 @@ namespace
                     SetWindowTextW(gSrcJp, widen(kDefaultJpBase).c_str());
                     SetWindowTextW(gSrcCn, widen(kDefaultCnBase).c_str());
                     SetWindowTextW(gSrcMv, widen(kDefaultMvBase).c_str());
+                    SetWindowTextW(gSrcUa, widen(kDefaultUserAgent).c_str());
                     return 0;
                 }
                 if (id == kIdSrcOk) {
@@ -3044,10 +3077,11 @@ namespace
                     gDlSettings.jpBase = jp;
                     gDlSettings.cnBase = cn;
                     gDlSettings.mvBase = mv;
-                    applyBases(gDlSettings);
+                    gDlSettings.userAgent = takeAgent(readEditText(gSrcUa));
+                    applySources(gDlSettings);
                     saveDlSettings(gDlSettings);
                     logLine("[cfg] sources saved jp=" + gBases.jp + " cn=" + gBases.cn
-                        + " mv=" + gBases.mv);
+                        + " mv=" + gBases.mv + " ua=" + gHttpUserAgent);
                     DestroyWindow(hwnd);
                     return 0;
                 }
@@ -3078,7 +3112,7 @@ namespace
                     SetForegroundWindow(owner);
                 }
                 gSourcesWindow = nullptr;
-                gSrcJp = gSrcCn = gSrcMv = gSrcStatus = nullptr;
+                gSrcJp = gSrcCn = gSrcMv = gSrcUa = gSrcStatus = nullptr;
                 // 测试线程可能还在跑：放开标记，让下一次打开能再点（它 PostMessage 的
                 // 是已经销毁的那个 HWND，Windows 不会把它投给新窗口）。
                 gSrcTesting.store(false);
@@ -4109,8 +4143,8 @@ namespace
     {
         gOutDir = outDir.native();
         loadDlSettings(gDlSettings);
-        applyBases(gDlSettings);
-        note("[cfg] bases jp=" + gBases.jp + " cn=" + gBases.cn + " mv=" + gBases.mv);
+        applySources(gDlSettings);
+        note("[cfg] sources jp=" + gBases.jp + " cn=" + gBases.cn + " mv=" + gBases.mv + " ua=" + gHttpUserAgent);
         gDownloadThreads.store(gDlSettings.threads);
         // DPI before anything else: the window size below and every layout number
         // that follows are scaled by it (dp()). WM_CREATE re-asserts the value for
@@ -4475,11 +4509,11 @@ int main(int argc, char** argv)
     {
         DlSettings cliSettings;
         loadDlSettings(cliSettings);
-        applyBases(cliSettings);
+        applySources(cliSettings);
         // --list 的输出是给脚本 / 管道吃的（CLI.md 里的筛选就是 grep 它），不往里掺行；
         // 只有真要发请求的模式才打这一行。GUI 那边由 runGui 自己打。
         if (netTest || !downloadIds.empty()) {
-            note("[cfg] bases jp=" + gBases.jp + " cn=" + gBases.cn + " mv=" + gBases.mv);
+            note("[cfg] sources jp=" + gBases.jp + " cn=" + gBases.cn + " mv=" + gBases.mv + " ua=" + gHttpUserAgent);
         }
     }
     if (netTest) {
