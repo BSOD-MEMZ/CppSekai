@@ -378,6 +378,21 @@ namespace
         SDLK_g, SDLK_b, SDLK_h, SDLK_n, SDLK_j, SDLK_m,
     };
 
+    // 中二节奏手台（CHUNITHM 家用手台）这一整套（固定键位、AIR / 空键 Flick、
+    // 设置里的开关、按键映射卡片里那一行）2026-12-09 起**从界面上下掉了**。
+    //
+    // 理由：没有实机，键位只到"固件源码 + 模拟按键"这一层（见
+    // design-notes/chunithm-pad.md），摆出来等于让玩家当测试员。代码一个字没删：
+    // 键位表、chuniPad / flickKey 两个存档字段、AIR 与空键的处理都还在，把下面
+    // 这个常量改回 true 就原样长回来 —— 恢复时记得把 README 的两条「手台」FAQ、
+    // design-notes/chunithm-pad.md §5 记的界面位置、以及那边文件头的「2026-12-09
+    // 起 UI 隐藏」备注一起改回去。
+    //
+    // **隐藏 = 也停止生效**：下面两处按键处理都拿它做前置条件，所以老存档里
+    // 已经打开的 chuniPad 不会继续偷偷改那 24 个轨道键 / 11 个 AIR 键的语义；
+    // 值本身照旧留在 userdata.json 里，开关回来它才重新接管。
+    constexpr bool kShowChuniPadUi = false;
+
     // 中二节奏手台（CHUNITHM 家用手台）的键盘 HID 固件，见
     // design-notes/chunithm-pad.md。两家常见固件（Sucareto 的 16 键、chu_pico /
     // UMIGURI 的 32 键）发的是同一套 UMIGURI 物理键位：
@@ -2984,10 +2999,13 @@ int main(int argc, char** argv)
             windows.perfectMs, windows.greatMs, windows.goodMs, windows.badMs, windows.missAfterMs,
             windows.holdTailGraceMs, windows.holdStartGraceMs, userSettings.linkBadMiss ? 1 : 0);
         // 手台 / 空键 Flick 也打一行：接上手台发现"按了没反应"时，先看这里是
-        // 不是 off（以及 Flick 绑的是哪个键）。
+        // 不是 off（以及 Flick 绑的是哪个键）。2026-12-09 起这两个功能在界面上
+        // 藏了、行为也停了（kShowChuniPadUi），所以这里打的是**实际生效**的值：
+        // 老存档里开着的 chuniPad / 绑过的 flickKey 会打 0 / none，值本身还在
+        // userdata.json 里，开关回来它才重新算数。
         platform::logf(platform::LogSystem, "[settings] chunithm pad=%d flickKey=%s\n",
-            userSettings.chuniPad ? 1 : 0,
-            userSettings.flickKey != 0
+            (kShowChuniPadUi && userSettings.chuniPad) ? 1 : 0,
+            (kShowChuniPadUi && userSettings.flickKey != 0)
                 ? SDL_GetKeyName(static_cast<SDL_Keycode>(userSettings.flickKey))
                 : "none");
         // 演出能量单独一行：结算经验 = 评级经验 x 这个倍率，"打了一首歌经验不对"
@@ -5378,23 +5396,27 @@ int main(int argc, char** argv)
                         // 中二节奏手台（CHUNITHM 家用手台）：16/32 键键盘固件，
                         // 固定键位见 design-notes/chunithm-pad.md。默认关 —— 它只
                         // 在演奏中接管那 12 个键，菜单里仍是普通键盘。
-                        colSet(0);
-                        bool chuniPadBox = userSettings.chuniPad;
-                        ui::checkBox("中二节奏手台", &chuniPadBox, w);
-                        if (chuniPadBox != userSettings.chuniPad) {
-                            userSettings.chuniPad = chuniPadBox;
-                            persistUserData();
-                            platform::logf(platform::LogSystem, "[settings] chunithm pad %s\n",
-                                userSettings.chuniPad ? "on" : "off");
-                            std::fflush(stdout);
-                        }
-                        if (userSettings.chuniPad) {
+                        // 2026-12-09 起整块隐藏（kShowChuniPadUi），见那个常量的
+                        // 注释；隐藏时连那一行说明也不留，这一栏就只剩按键映射。
+                        if constexpr (kShowChuniPadUi) {
                             colSet(0);
-                            // TextWrapped() re-pushes wrap-at-window-edge, so the
-                            // column width has to go through TextUnformatted().
-                            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w);
-                            ImGui::TextUnformatted("中间 12 列（上下排）= 12 轨，AIR 键 = Flick");
-                            ImGui::PopTextWrapPos();
+                            bool chuniPadBox = userSettings.chuniPad;
+                            ui::checkBox("中二节奏手台", &chuniPadBox, w);
+                            if (chuniPadBox != userSettings.chuniPad) {
+                                userSettings.chuniPad = chuniPadBox;
+                                persistUserData();
+                                platform::logf(platform::LogSystem, "[settings] chunithm pad %s\n",
+                                    userSettings.chuniPad ? "on" : "off");
+                                std::fflush(stdout);
+                            }
+                            if (userSettings.chuniPad) {
+                                colSet(0);
+                                // TextWrapped() re-pushes wrap-at-window-edge, so the
+                                // column width has to go through TextUnformatted().
+                                ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w);
+                                ImGui::TextUnformatted("中间 12 列（上下排）= 12 轨，AIR 键 = Flick");
+                                ImGui::PopTextWrapPos();
+                            }
                         }
                     },
                     [&](float w) {
@@ -6741,7 +6763,9 @@ int main(int argc, char** argv)
         ui::PadScope padScope(keymapCardOpen);
         const float s = ui::scale();
         ImGuiIO& io = ImGui::GetIO();
-        ImVec2 cardSize = ImVec2(520.0f * s, 540.0f * s);
+        // 540 高是 2026-12-06 加「Flick 键」那一行 + 手台说明块时抬上去的；
+        // 那一块 2026-12-09 隐藏了，卡片跟着回落到原来的 440，否则下面空一大片。
+        ImVec2 cardSize = ImVec2(520.0f * s, (kShowChuniPadUi ? 540.0f : 440.0f) * s);
         ImVec2 cardCenter = ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f);
         const float interior = cardSize.x - 56.0f * s;
         const float padX = 28.0f * s;
@@ -6788,35 +6812,39 @@ int main(int argc, char** argv)
 
             // 「空键 Flick」：手台没有滑动方向，绑一个空键按一下就清掉时间上
             // 最近的那个 Flick（左右箭头也能清）。手台模式下 AIR 键也走这条路。
-            ImGui::SetCursorScreenPos(ImVec2(cardLeft + padX,
-                ImGui::GetCursorScreenPos().y + 14.0f * s));
-            char flickLabel[128];
-            if (rebindFlickKey) {
-                std::snprintf(flickLabel, sizeof(flickLabel), "Flick 键　按新键…（ESC 取消）");
-            } else if (userSettings.flickKey != 0) {
-                std::snprintf(flickLabel, sizeof(flickLabel), "Flick 键　%s",
-                    SDL_GetKeyName(static_cast<SDL_Keycode>(userSettings.flickKey)));
-            } else {
-                std::snprintf(flickLabel, sizeof(flickLabel), "Flick 键　未绑定（点这里设置）");
-            }
-            if (ui::capsuleButton(flickLabel, ImVec2(interior, 46.0f * s), rebindFlickKey)) {
-                rebindFlickKey = !rebindFlickKey;
-                rebindLane = -1;
-            }
+            // 2026-12-09 起和手台一起隐藏（kShowChuniPadUi）：它当初就是为手台
+            // 加的，属性上属于同一套；键盘玩家的左右 Flick 回到鼠标/触摸。
+            if constexpr (kShowChuniPadUi) {
+                ImGui::SetCursorScreenPos(ImVec2(cardLeft + padX,
+                    ImGui::GetCursorScreenPos().y + 14.0f * s));
+                char flickLabel[128];
+                if (rebindFlickKey) {
+                    std::snprintf(flickLabel, sizeof(flickLabel), "Flick 键　按新键…（ESC 取消）");
+                } else if (userSettings.flickKey != 0) {
+                    std::snprintf(flickLabel, sizeof(flickLabel), "Flick 键　%s",
+                        SDL_GetKeyName(static_cast<SDL_Keycode>(userSettings.flickKey)));
+                } else {
+                    std::snprintf(flickLabel, sizeof(flickLabel), "Flick 键　未绑定（点这里设置）");
+                }
+                if (ui::capsuleButton(flickLabel, ImVec2(interior, 46.0f * s), rebindFlickKey)) {
+                    rebindFlickKey = !rebindFlickKey;
+                    rebindLane = -1;
+                }
 
-            // 说明文字用更小一号的灰字：卡片里已经有 12 个格子，别抢视线。
-            ImGui::PushFont(game::bodyFont(), 18.0f * s);
-            ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(110, 110, 132, 255));
-            ImGui::SetCursorScreenPos(ImVec2(cardLeft + padX,
-                ImGui::GetCursorScreenPos().y + 10.0f * s));
-            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + interior);
-            ImGui::TextUnformatted(
-                "中二节奏手台：中间 12 列（上排 2 W 3 E 4 R 5 T 6 Y 7 U，32 键固件的下排同列也算）"
-                "= 12 条轨，AIR 键 = Flick；开关在 设置 → 演奏 → 中二节奏手台。"
-                "没有 AIR 键的固件把 Flick 绑到 1 / Q / 8 / I 这类空键即可。");
-            ImGui::PopTextWrapPos();
-            ImGui::PopStyleColor();
-            ImGui::PopFont();
+                // 说明文字用更小一号的灰字：卡片里已经有 12 个格子，别抢视线。
+                ImGui::PushFont(game::bodyFont(), 18.0f * s);
+                ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(110, 110, 132, 255));
+                ImGui::SetCursorScreenPos(ImVec2(cardLeft + padX,
+                    ImGui::GetCursorScreenPos().y + 10.0f * s));
+                ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + interior);
+                ImGui::TextUnformatted(
+                    "中二节奏手台：中间 12 列（上排 2 W 3 E 4 R 5 T 6 Y 7 U，32 键固件的下排同列也算）"
+                    "= 12 条轨，AIR 键 = Flick；开关在 设置 → 演奏 → 中二节奏手台。"
+                    "没有 AIR 键的固件把 Flick 绑到 1 / Q / 8 / I 这类空键即可。");
+                ImGui::PopTextWrapPos();
+                ImGui::PopStyleColor();
+                ImGui::PopFont();
+            }
             ImGui::PopFont();
             ImGui::PopStyleColor();
 
@@ -8874,7 +8902,10 @@ int main(int argc, char** argv)
                         && !ImGui::GetIO().WantTextInput) {
                         const double songTime = songTimeAtEvent(event.key.timestamp);
                         bool handled = false;
-                        if (userSettings.chuniPad) {
+                        // kShowChuniPadUi：界面藏起来之后连行为也停掉，否则老存档
+                        // 里开着的 chuniPad 会继续把 24 个键当轨、11 个 AIR 键当
+                        // Flick，而玩家在设置里已经找不到关它的开关。
+                        if (kShowChuniPadUi && userSettings.chuniPad) {
                             const int chuniLane = chuniLaneFromScancode(event.key.keysym.scancode);
                             if (chuniLane >= 0) {
                                 if (std::getenv("CPSEKAI_KEY_LOG") != nullptr) {
@@ -8896,7 +8927,10 @@ int main(int argc, char** argv)
                         }
                         // 「空键 Flick」：和手台模式独立，普通键盘绑一个空键也能用。
                         // 万一同一个键又被绑成了轨道键，轨道优先。
-                        if (!handled && userSettings.flickKey != 0
+                        // 和那一行 UI 一样，2026-12-09 起跟着 kShowChuniPadUi 停用：
+                        // 界面上已经看不到绑的是哪个键，让一个看不见的键在演奏里
+                        // 触发 Flick 只会变成"我按了 X，谱面自己判了一个 Flick"。
+                        if (!handled && kShowChuniPadUi && userSettings.flickKey != 0
                             && event.key.keysym.sym == static_cast<SDL_Keycode>(userSettings.flickKey)
                             && !isLaneKeycode(event.key.keysym.sym)) {
                             pressFlickKey(songTime);
@@ -8975,7 +9009,7 @@ int main(int argc, char** argv)
                                 keyHeld[lane] = false;
                             }
                         }
-                        if (userSettings.chuniPad) {
+                        if (kShowChuniPadUi && userSettings.chuniPad) {
                             const int chuniLane = chuniLaneFromScancode(event.key.keysym.scancode);
                             if (chuniLane >= 0) {
                                 keyHeld[chuniLane] = false;

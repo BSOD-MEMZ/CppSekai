@@ -51,3 +51,8 @@ UI 在 **设置 → 演奏 → 按键映射**（3 列 × 4 行，点一格再按
 会把 Flick 键清掉。「恢复默认键位」现在也把 Flick 键清回未绑定（默认值就是 0）。
 行为与手台背景见 [`chunithm-pad.md`](chunithm-pad.md)。
 
+> **2026-12-09 起这一行和说明块整个隐藏了**（`kShowChuniPadUi = false`，和手台一起）：
+> 卡片高度回到 440，`rebindFlickKey` 那条等待分支还在但已经点不到；行为也停用 ——
+> 绑过的键不再触发 Flick（一个界面上看不见的键在演奏里判 Flick 只会像"游戏自己
+> 乱判"）。要恢复先看 [`chunithm-pad.md`](chunithm-pad.md) 文件头那段。
+

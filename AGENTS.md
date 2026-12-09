@@ -200,7 +200,9 @@ CppSekai：Project SEKAI 风格 SUS 谱面 Windows 原生游玩器。
 - [`chartdl.md`](design-notes/chartdl.md) —— `downloader/chartdl.cpp` 的 Win32 控件、线程、坑
 - [`chunithm-pad.md`](design-notes/chunithm-pad.md) —— **中二节奏手台（键盘 HID 固件）**：
   UMIGURI 32 键布局、中间 12 列上排 = 12 轨、AIR / 空键 = 一键 Flick（`flickAny`）。
-  **接上手台先看这篇**，含固件键位表与没有实机时的验证方法。
+  含固件键位表与没有实机时的验证方法。
+  **⚠️ 2026-12-09 起这一整套 UI 已隐藏、行为也停用**（代码还在，开关是 `main.cpp` 的
+  `constexpr bool kShowChuniPadUi = false`）—— 别再去设置页找那个复选框。
 - [`conventions.md`](design-notes/conventions.md) —— **全仓库的坑**：构建 / 运行时 / UI / 字体 / 日志 / 存档
 - [`cpu-baseline.md`](design-notes/cpu-baseline.md) —— `-mcpu=baseline` 为什么不能删、怎么验、性能代价
 - [`decide-flash-guess.md`](design-notes/decide-flash-guess.md) —— 白光时序与猜歌按钮
