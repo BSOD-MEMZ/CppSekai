@@ -157,17 +157,17 @@ python .workbuddy/tools/sonolus2sus.py song.oskp -o out.sus
 
 1. **`#TIMESCALE_SKIP`（视觉跳跃）**：SUS 没有"音符在屏幕上瞬移"这个概念，
    忽略。判定时间不受影响。
-2. **`hideNotes`**：组里"整段隐藏音符"的玩法不支持，音符照常显示。
-3. **曲线 / 跨轨长条**：slide 通道能表达跨轨，但曲线会变成点之间的直线。
-4. **DamageNote / Fake\***：直接丢弃。
-5. **AnchorNote**：写 type 5，不参与判定（它本来就不判）。
-6. **Skill / Fever**：丢弃（CppSekai 没有技能系统）。
-7. **超出 12 轨的 lane**：夹到 2..13。
-8. **guide / SimLine**：丢弃（纯装饰）。
-9. **动态舞台 / elevation**：当前只警告，音符仍按平面转。
+2. **曲线 / 跨轨长条**：slide 通道能表达跨轨，但曲线会变成点之间的直线。
+3. **DamageNote / Fake\***：直接丢弃。
+4. **AnchorNote**：写 type 5，不参与判定（它本来就不判）。
+5. **Skill / Fever**：丢弃（CppSekai 没有技能系统）。
+6. **超出 12 轨的 lane**：夹到 2..13。
+7. **guide / SimLine**：丢弃（纯装饰）。
+8. **动态舞台 / elevation**：当前只警告，音符仍按平面转。
 
-> **变速（timescale）已经不在这张表里** —— 2026-12-08 起按音符写成 SUS 的
-> `,speedRatio`，滚动快慢和原引擎一致（§10）。
+> **变速（timescale）和 hideNotes 都不在这张表里** —— 2026-12-08 起变速按音符
+> 写成 SUS 的 `,speedRatio`（§10），2026-12-09 起 `hideNotes` 走核心的
+> `setHiddenNoteWindows()`（§10.5），两者都跟原引擎一致。
 
 ---
 
@@ -281,7 +281,7 @@ atlas 除了 `score.json`，还支持 `chartFormat: "next-rush"` 的原生 Level
 | **P1** | `sonolus2sus.py` 的 C++ 移植：LevelData（含 gzip / zip）→ 内存 SUS 字符串 → `loadSusTextPrecise` | `platform/SonolusImport.cpp`（+ `platform/Inflate.cpp`） |
 | **P2** | 选曲界面扫 `charts/sonolus/**`、`--sonolus <path>`、拖放、`.scp`/`.nxsp`/`.oskp` 解包（音频 / 曲绘落到 `.imported/`） | `game/SongSelect.cpp`、`main.cpp` |
 | **P3** | OpenSekai / PJSK `score.json` 直读，**不转 SUS**：核心自带 `custom_score_json` 解析器，走 `loadCustomScoreJsonTextPrecise` | `platform/SonolusImport.cpp` + `core_api` |
-| **P4** | 手机面板曲绘**左上角那条出处缎带**（原作 `Collaboration` 节点，`bg_base_r8_wh`）上多挂一行 `SONOLUS`，真的丢了东西时再挂一行说明（skip / hideNotes / 丢弃音符）。**不另造控件** | `game/SongSelect.cpp` |
+| **P4** | 手机面板曲绘**左上角那条出处缎带**（原作 `Collaboration` 节点，`bg_base_r8_wh`）上多挂一行 `SONOLUS`，真的丢了东西时再挂一行说明（skip / 多组近似 / 丢弃音符）。**不另造控件** | `game/SongSelect.cpp` |
 
 ### 8.1 认哪些文件
 
@@ -407,15 +407,42 @@ SUS 逐字节一致。Cyanvas 那边没有 skip / ease / hideNotes 字段，等�
 | 40 / 41（IN_OUT_STEP / OUT_IN_STEP） | 中点是跳变点 | `t<0.5` 取本点，否则取下一点 |
 | 1..37（平滑档） | 引擎按 ease 曲线积分 | **线性插值**近似（屏幕上看不出差别） |
 
-### 10.5 还没做的
+### 10.5 hideNotes（暗转）怎么做的
+
+`hideNotes` 是 `#TIMESCALE_CHANGE` 上的一个布尔字段：**从这个点到下一个点之间，
+这个组的音符不画，但照常判定、照常算连击**——「盲打段」。引擎里的位置是
+`note.py :: update_parallel`：
+
+```python
+if group_hide_notes(self.timescale_group):
+    return          # 只是不 draw，判定照走
+```
+
+所以它是**纯视觉**的，绝不能靠"把音符从谱面里删掉"来实现（那样连击数会变）。
+SUS 也没有这个字段，于是走**带外通道**：
+
+1. 转换器把每个 `hideNotes=1` 的点收成 `[本点 tick, 下一点 tick)`（最末一段开到
+   谱尾），放进 `Chart::hiddenTickWindows`；
+2. `startSession()` 在 `loadSusText*` **之后**调
+   `core_api::setHiddenNoteWindows(pairs)`；
+3. 核心里 `render()` 每帧把 `currentTick` 和窗口比一下，落在里面就跳过
+   `drawHoldCurves` / `drawHoldTicks` / `drawNotes` 这三趟（音符、长条、条上
+   的箭头全都不画），轨道线、判定线、打击特效照常；
+4. 每次载入新谱都会先清空窗口，普通 SUS 传空表即可。
+
+**和原引擎的唯一差别**：原引擎是**按组**判的（`group_hide_notes(音符的组)`），
+我们只有"现在整屏藏不藏"这一个开关 —— 一张谱里多个组各自开了不同时段的暗转时，
+我们会把它们的区间并成一份（音符全部藏起来）。实战里暗转就是整屏黑，看不出区别。
+
+### 10.6 还没做的
 
 * `#TIMESCALE_SKIP`：那是**位置**跳变（音符在屏幕上瞬移），SUS 没有对应概念，
   忽略并 warning。判定时间不受影响。
-* `hideNotes`：组里"整段隐藏音符"的玩法不支持，音符照常显示。
 * 多组同时变速：每条音符各拿自己那组的速度，互不干扰；只有"跨过变速点"的
   音符与引擎的分段积分有极小偏差（引擎逐段积分，我们按命中时刻取值）。
+* 暗转的**组内**粒度（见 §10.5 最后一段）。
 
-### 10.6 怎么验
+### 10.7 怎么验
 
 ```bash
 # 造一张带变速的谱：把 change 的 #TIMESCALE 改成 2，再挂一个 beat 64 的回落点
@@ -425,6 +452,12 @@ python .workbuddy/tools/sonolus2sus.py speed.json -o speed.sus --report
 build/cppsekai.exe --sonolus speed.json --screenshot shots/fast.png --screenshot-time 6 --auto
 #   和原谱同一时刻比：屏幕上同时存在的音符变少、位置更靠近判定线 = 真的加速了
 #   判定事件数必须和原谱完全一致（1194），变速不动判定
+
+# 暗转：在 beat 32..64 的两个 change 上分别写 hideNotes=1 / 0
+build/cppsekai.exe --sonolus hide.json --screenshot shots/blind.png --screenshot-time 18 --auto
+#   t=18s（beat 45）落在区间里：场上一个音符都没有，COMBO/SCORE 却照涨
+#   把 hideNotes 全改 0 再跑同一时刻：音符和长条都在（实测同一帧
+#   音符像素 2445 → 6055，判定事件两边都是 1194）
 ```
 
 ---

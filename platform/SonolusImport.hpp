@@ -40,6 +40,10 @@ struct Chart
     // that never change speed are not flagged just for being LevelData.
     bool hasTimeScale = false;
 
+    // Sonolus `hideNotes` 的暗转区间（成对 tick，`[start, end)`）。这一段里音符
+    // **不画**，但照常判定、照常算连击 —— 核心的 setHiddenNoteWindows() 吃它。
+    std::vector<std::pair<int, int>> hiddenTickWindows;
+
     // Audio / jacket the package carried itself. For zips these are extracted
     // next to the archive (see the .imported note in the .cpp).
     std::string bgmPath;

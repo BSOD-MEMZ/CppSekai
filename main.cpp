@@ -893,6 +893,9 @@ namespace
         // 后面的流程完全一样。
         std::string susText;
         std::string scoreJson;
+        // Sonolus `hideNotes` 的暗转区间（tick 对）。核心里"藏音符"是纯视觉的
+        // 宿主侧开关，必须在 load 之后、第一帧之前喂进去。
+        std::vector<std::pair<int, int>> hiddenNoteWindows;
         if (entry.sonolus) {
             platform::sonolus::Chart imported;
             std::string importError;
@@ -902,6 +905,7 @@ namespace
             }
             susText = imported.susText;
             scoreJson = imported.scoreJson;
+            hiddenNoteWindows = imported.hiddenTickWindows;
             platform::logf(platform::LogPlay, "[sonolus] %s: %s\n", entry.susPath.c_str(),
                 platform::sonolus::summary(imported).c_str());
             std::fflush(stdout);
@@ -930,6 +934,9 @@ namespace
         if (!loaded) {
             return false;
         }
+        // Sonolus `hideNotes`：这一段里音符不画（判定照常）。载入谱面时核心已经
+        // 把它自己那份窗口清空了，所以这里无条件写一遍 —— 普通 SUS 传空表即可。
+        core_api::setHiddenNoteWindows(hiddenNoteWindows);
         core_api::setPreviewConfig(0, 1, 1, 1, 0, 0, noteSpeed, 1.0f, 0.6f, 0.0f, 1.0f, 0.85f);
 
         const float* events = core_api::getHitEventBuffer();

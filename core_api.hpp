@@ -4,6 +4,7 @@
 #pragma once
 
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace core_api
@@ -73,6 +74,11 @@ void clearHitNotes();
 // (lane center, hold start time seconds) pair layout as setDimmedHolds().
 // Their bodies keep scrolling past the line instead of parking on it.
 void setMissedHolds(const std::vector<float>& keys);
+
+// CppSekai 追加：Sonolus `hideNotes` 的暗转区间（成对 tick，`[start, end)`）。
+// 这一段里音符**不画**，但照常判定、照常算连击（纯视觉）。空 vector 清空。
+// load 之后调用才有意义 —— 每次载入谱面都会先清空。
+void setHiddenNoteWindows(const std::vector<std::pair<int, int>>& windows);
 
 // Plays the core's note-hit effect (the game's own particle system) for the
 // note at this lane position: center / width are lane coordinates as reported

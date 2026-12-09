@@ -82,7 +82,8 @@ CppSekai：Project SEKAI 风格 SUS 谱面 Windows 原生游玩器。
   落地在 `platform/SonolusImport.cpp`（+ 手写的 `platform/Inflate.cpp`：gzip/zip 不引 zlib）、
   选曲 `charts/sonolus/**`、`--sonolus <path>`、拖放、P4 在**曲绘左上角那条出处缎带**
   上挂 `SONOLUS`。**变速（timescale）已支持**：按音符写成 SUS 的 `,speedRatio`
-  （§10，含"倍率后面必须留空格""slide 通道不能写倍率"两个坑）；还剩 skip / hideNotes 没做。
+  （§10，含"倍率后面必须留空格""slide 通道不能写倍率"两个坑）；`hideNotes` 暗转走核心的
+  `setHiddenNoteWindows()`（§10.5，判定照常、只是不画）；只剩 `#TIMESCALE_SKIP` 没做。
   工具 `.workbuddy/tools/sonolus2sus.py`（C++ 版和它逐字节一致）。
   **接 Sonolus 谱面 / 改转换规则前先看这篇。**
 - `FINAL-CONFIRM.md` —— **最终确认页（703）的逐节点实测（2026-11-22）**：每个零件的

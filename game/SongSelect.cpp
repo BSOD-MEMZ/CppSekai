@@ -1981,7 +1981,7 @@ bool sonolusChartEntry(const std::string& path, ChartEntry& entry, std::string& 
 
     // P4：一行降级说明，只写**真的**丢了东西的情况 —— 每张谱都挂一句"可能已
     // 降级"等于没有提示。变速（timescale）已经折算成每条音符的 speedRatio，
-    // 不再算降级；这里只剩 skip / hideNotes / 多组近似 / 丢弃音符这几种。
+    // 不再算降级；这里只剩 skip / 多组近似 / 丢弃音符这几种。
     std::string note;
     for (const std::string& warning : chart.warnings) {
         if (!note.empty()) {
@@ -7672,7 +7672,7 @@ int drawSongSelect(platform::Renderer& renderer, const std::vector<ChartEntry>& 
         //
         // Sonolus 导入的谱面（SONOLUS-COMPAT.md P4）**复用这一条缎带**当来源标记，
         // 不再另造控件：同一个 bg_base_r8_wh、同一条 x=12 的内边距，只是在上面多
-        // 挂一行 `SONOLUS`，转换真丢了东西时再挂一行降级说明（skip / hideNotes /
+        // 挂一行 `SONOLUS`，转换真丢了东西时再挂一行降级说明（skip /
         // 丢弃音符等；变速已经支持了，不算降级）。
         // 缎带从上往下叠，每行 40.42 高、间隔 4（都按 jh/376 缩放）。
         const std::string collab = musicCollab(group.musicId);

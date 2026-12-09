@@ -506,6 +506,11 @@ namespace mmw_preview
         std::vector<int> hitEventNoteIds;
         std::unordered_set<int> hitNoteIds;
         std::vector<float> missedHoldKeys;
+        // CppSekai: Sonolus 的 `hideNotes`（暗转段）。成对的 tick 区间
+        // [start, end)：落在这里面的音符**照常判定、照常算连击**，只是不画 ——
+        // 和 Next-SEKAI 引擎 `update_parallel` 里那句
+        // `if group_hide_notes(...): return` 一致。来源见 SONOLUS-COMPAT.md §10.5。
+        std::vector<std::pair<int, int>> hiddenTickWindows;
     };
 
     RuntimeState gRuntime{};
@@ -2901,6 +2906,9 @@ namespace mmw_preview
 
     void finishLoadedScore()
     {
+        // 每一份新谱都从"没有暗转段"开始；宿主在 load 之后调
+        // setHiddenNoteWindows() 再把它自己的窗口写进来（Sonolus 导入用）。
+        gRuntime.hiddenTickWindows.clear();
         calculateDrawData(gRuntime.drawData, gRuntime.score);
         calculateHitEvents();
         calculateHudEvents();
@@ -2922,6 +2930,7 @@ namespace mmw_preview
         gRuntime.packedHitEvents.clear();
         gRuntime.hudEvents.clear();
         gRuntime.packedHudEvents.clear();
+        gRuntime.hiddenTickWindows.clear();
     }
 }
 
@@ -3053,10 +3062,22 @@ extern "C"
 
         gRuntime.renderQuads.clear();
         drawLines(currentScaledTime);
-        drawHoldCurves(currentTime, currentScaledTime);
+        // Sonolus `hideNotes`：这一段里音符不画（判定照常，见 setHiddenNoteWindows）。
+        bool notesHidden = false;
+        for (const auto& window : gRuntime.hiddenTickWindows) {
+            if (currentTick >= window.first && currentTick < window.second) {
+                notesHidden = true;
+                break;
+            }
+        }
+        if (!notesHidden) {
+            drawHoldCurves(currentTime, currentScaledTime);
+        }
         appendEffectQuads(true);
-        drawHoldTicks(currentScaledTime);
-        drawNotes(currentTime, currentScaledTime);
+        if (!notesHidden) {
+            drawHoldTicks(currentScaledTime);
+            drawNotes(currentTime, currentScaledTime);
+        }
         appendEffectQuads(false);
         packQuads();
         return static_cast<int>(gRuntime.renderQuads.size());
@@ -3197,6 +3218,26 @@ extern "C"
             return;
         }
         out.assign(keys, keys + static_cast<std::size_t>(count) * 2);
+    }
+
+    // CppSekai addition (no upstream equivalent): Sonolus 的 `hideNotes` 暗转段。
+    // `pairs` 是成对的 tick 区间 [start, end)。落在这个区间里的音符**照常判定、
+    // 照常算连击**，只是当前帧不画 —— 就是 Next-SEKAI 引擎 `update_parallel`
+    // 里那句 `if group_hide_notes(...): return`。清空用 count = 0。
+    EMSCRIPTEN_KEEPALIVE void setHiddenNoteWindows(const int* pairs, int count)
+    {
+        std::vector<std::pair<int, int>>& out = mmw_preview::gRuntime.hiddenTickWindows;
+        out.clear();
+        if (pairs == nullptr || count <= 0) {
+            return;
+        }
+        for (int i = 0; i + 1 < count; i += 2) {
+            const int start = pairs[i];
+            const int end = pairs[i + 1];
+            if (end > start) {
+                out.emplace_back(start, end);
+            }
+        }
     }
 
     // Plays the note-hit effect for the note at this lane position / time:

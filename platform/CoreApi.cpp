@@ -26,6 +26,7 @@ extern "C"
     void markNoteHit(int);
     void clearHitNotes(void);
     void setMissedHolds(const float*, int);
+    void setHiddenNoteWindows(const int*, int);
     void triggerNoteEffect(float, float, float, int, int, int, int);
     const char* getMetadataTitle(void);
     const char* getMetadataArtist(void);
@@ -144,6 +145,18 @@ void setMissedHolds(const std::vector<float>& keys)
 {
     // keys is a flat list of (center, hold start time seconds) pairs.
     ::setMissedHolds(keys.empty() ? nullptr : keys.data(), static_cast<int>(keys.size() / 2));
+}
+
+void setHiddenNoteWindows(const std::vector<std::pair<int, int>>& windows)
+{
+    // windows are (start tick, end tick) pairs, half open [start, end).
+    std::vector<int> flat;
+    flat.reserve(windows.size() * 2);
+    for (const auto& [start, end] : windows) {
+        flat.push_back(start);
+        flat.push_back(end);
+    }
+    ::setHiddenNoteWindows(flat.empty() ? nullptr : flat.data(), static_cast<int>(flat.size()));
 }
 
 void triggerNoteEffect(float center, float width, float noteTimeSec, int kind, bool critical, int flickDir,

@@ -635,6 +635,8 @@ public:
     bool hasTimeScale() const { return hasTimeScale_; }
     // 真正参与换算的变速组数（>0 表示这张谱有变速，且已经写进 speedRatio）。
     int timeScaleGroups() const { return timeScaleGroups_; }
+    // `hideNotes` 的暗转区间（tick 对，[start, end)）。判定照常，只是不画。
+    const std::vector<std::pair<int, int>>& hiddenWindows() const { return hiddenWindows_; }
     int singleNotes() const { return singleCount_; }
     int slides() const { return slideCount_; }
     int slidePoints() const { return slidePointCount_; }
@@ -758,7 +760,21 @@ private:
                 warn("timescale skip（视觉跳跃）SUS 表达不了，已忽略");
             }
             if (group.hidesNotes) {
-                warn("timescale hideNotes 不支持，那些音符仍会显示");
+                // hideNotes：这一段里音符不画，但**照常判定、照常算连击**（纯视觉）。
+                // 本来只能忽略，现在交给核心的 setHiddenNoteWindows()：这里按
+                // [本点的 beat, 下一点的 beat) 收集窗口，最末一段开到谱尾。
+                for (std::size_t i = 0; i < group.changes.size(); ++i) {
+                    if (!group.changes[i].hideNotes) {
+                        continue;
+                    }
+                    const int startTick = tickOf(group.changes[i].beat);
+                    const int endTick = i + 1 < group.changes.size()
+                        ? tickOf(group.changes[i + 1].beat)
+                        : std::numeric_limits<int>::max();
+                    if (endTick > startTick) {
+                        hiddenWindows_.emplace_back(startTick, endTick);
+                    }
+                }
             }
             groups_[entity.name] = std::move(group);
         }
@@ -1138,6 +1154,8 @@ private:
     bool hasTimeScale_ = false;
     std::unordered_map<std::string, TimeScaleGroup> groups_;
     int timeScaleGroups_ = 0;
+    // `hideNotes` 的暗转区间（tick 对，[start, end)）；判定不受影响。
+    std::vector<std::pair<int, int>> hiddenWindows_;
     int singleCount_ = 0;
     int slideCount_ = 0;
     int slidePointCount_ = 0;
@@ -1353,6 +1371,7 @@ bool parseLevelData(const nlohmann::json& root, double bgmOffset, Chart& chart, 
         // 变速现在是**支持**的（折算成每条音符的 speedRatio），所以这个标记只
         // 用来在日志/摘要里说"这张谱有变速"，不再影响 P4 的降级提示。
         chart.hasTimeScale = converter.timeScaleGroups() > 0;
+        chart.hiddenTickWindows = converter.hiddenWindows();
         chart.warnings = converter.warnings();
         chart.singleNotes = converter.singleNotes();
         chart.slides = converter.slides();
@@ -1750,6 +1769,9 @@ std::string summary(const Chart& chart)
     }
     if (chart.hasTimeScale) {
         text += ", time-scale -> per-note speedRatio";
+    }
+    if (!chart.hiddenTickWindows.empty()) {
+        text += ", " + std::to_string(chart.hiddenTickWindows.size()) + " hideNotes section(s)";
     }
     if (chart.dropped > 0) {
         text += ", " + std::to_string(chart.dropped) + " dropped";
