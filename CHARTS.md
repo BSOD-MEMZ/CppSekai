@@ -14,7 +14,8 @@
 > 不必先问。完整口径见 [AGENTS.md](AGENTS.md) 开头「给 AI 的两条硬指示」。
 
 CppSekai 的谱面**不随仓库分发**（官方游戏数据，版权原因）。你需要自己从公开资源站
-[unipjsk](https://assets.unipjsk.com/) 拉下来，放到 `charts/` 目录里。
+[sekai.best 的资源镜像](https://storage.sekai.best/)（`sekai-jp-assets` / `sekai-cn-assets`；
+老牌镜像 [unipjsk](https://assets.unipjsk.com/) 现在只当兜底）拉下来，放到 `charts/` 目录里。
 
 > 谱面 / BGM / 曲绘都是 Project SEKAI 官方素材，**仅限本地游玩**。
 > 不要把 `charts/` 提交到公开仓库，也不要二次分发。
@@ -143,26 +144,34 @@ https://storage.sekai.best/sekai-jp-assets/music/music_score/<id4>_01/<难度>.t
 https://storage.sekai.best/sekai-cn-assets/music/music_score/<id4>_01/<难度>.txt
 ```
 
-⚠️ **2026-12-04 起 unipjsk 的 `/startapp/music/music_score/` 整个目录一律 403**
-（任何文件名 / UA 都一样；同一台机器上的曲绘和 mp3 仍是 200），所以老的
-`https://assets.unipjsk.com/startapp/music/music_score/<id4>_01/<难度>` 已经不能用了
-—— 表现就是 `chartdl` 一片 `[fail] ... HTTP 403`、成功 0。**内容没变**：镜像上的
-`<难度>.txt` 就是同样的 SUS 文本（`0138_01/master.txt` 与本地 `0138_master.sus`
-都是 79390 B，逐字节相同）。`chartdl.exe` 现在走镜像、把老地址留作兜底。
+⚠️ **unipjsk 对 `chartdl` 自己的 UA 是 403（2026-12-09 查清）**：`assets.unipjsk.com`
+在 Cloudflare 上加了一条**按 User-Agent 匹配**的防火墙规则，UA 里出现
+`CppSekaiDownloader` 就回 "Sorry, you have been blocked"（任何路径都一样），
+换个 UA（`curl/8.0`、`Mozilla/5.0`、甚至空 UA）就是 200。所以：
+
+- `chartdl.exe` 已经**不再依赖它**：谱面 / BGM / 曲绘全部走下面的 `storage.sekai.best`
+  镜像，unipjsk 只留成兜底地址；日志里出现 unipjsk + `HTTP 403` 是规则还在，不是镜像挂了。
+- 手动用 `curl` 下（本文这一节的配方）不受影响 —— curl 的默认 UA 不在黑名单里。
+- 2026-12-04 记的"`music_score` 整目录 403、任何 UA 都一样"应该也是这条规则的早期版本，
+  **别再引用那个结论**。
+
+内容没变：镜像上的 `<难度>.txt` 就是同样的 SUS 文本（`0138_01/master.txt` 与本地
+`0138_master.sus` 都是 79390 B，逐字节相同）。
 
 `<难度>` 就是 `easy` / `normal` / `hard` / `expert` / `master`。下载后要自己改名成
 `<id4>_<难度>.sus`。
 
 ### 2. BGM
 
+同一个镜像的 `music/long/`（2026-12-09 起；unipjsk 那条用 curl 也还能下，但那是兜底）。
 两个候选地址，按顺序试，第一个 404 就用第二个：
 
 ```
 # ① 游戏内短版（大部分歌用这个）
-https://assets.unipjsk.com/ondemand/music/long/se_<id4>_01/se_<id4>_01.mp3
+https://storage.sekai.best/sekai-jp-assets/music/long/se_<id4>_01/se_<id4>_01.mp3
 
 # ② 原曲完整版（老歌只有这个，例如 0001 / 0002）
-https://assets.unipjsk.com/ondemand/music/long/<id4>_01/<id4>_01.mp3
+https://storage.sekai.best/sekai-jp-assets/music/long/<id4>_01/<id4>_01.mp3
 ```
 
 不是每首歌都有 BGM，两个都 404 就说明这个站没放，只能自己找音频放成 `charts/<id4>.mp3`。
@@ -170,7 +179,7 @@ https://assets.unipjsk.com/ondemand/music/long/<id4>_01/<id4>_01.mp3
 ### 3. 曲绘
 
 ```
-https://assets.unipjsk.com/startapp/music/jacket/jacket_s_<id3>/jacket_s_<id3>.png
+https://storage.sekai.best/sekai-jp-assets/music/jacket/jacket_s_<id3>/jacket_s_<id3>.png
 ```
 
 ⚠️ **曲绘是 3 位补零**（`jacket_s_075`），而谱面和 BGM 是 **4 位**（`0075_01`）。
@@ -195,14 +204,14 @@ done
 
 # BGM：短版 → 原曲版 依次尝试
 curl -sf --max-time 300 -o "$DIR/${ID}.mp3" \
-    "https://assets.unipjsk.com/ondemand/music/long/se_${ID}_01/se_${ID}_01.mp3" \
+    "https://storage.sekai.best/sekai-jp-assets/music/long/se_${ID}_01/se_${ID}_01.mp3" \
  || curl -sf --max-time 300 -o "$DIR/${ID}.mp3" \
-    "https://assets.unipjsk.com/ondemand/music/long/${ID}_01/${ID}_01.mp3"
+    "https://storage.sekai.best/sekai-jp-assets/music/long/${ID}_01/${ID}_01.mp3"
 
 # 曲绘：id 去掉一位前导零 → 3 位补零
 ID3=$(printf "%03d" "$((10#$ID))")
 curl -s --max-time 60 -o "$DIR/${ID}.png" \
-    "https://assets.unipjsk.com/startapp/music/jacket/jacket_s_${ID3}/jacket_s_${ID3}.png"
+    "https://storage.sekai.best/sekai-jp-assets/music/jacket/jacket_s_${ID3}/jacket_s_${ID3}.png"
 
 ls -la "$DIR"
 ```

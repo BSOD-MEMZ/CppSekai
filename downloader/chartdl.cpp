@@ -1,8 +1,8 @@
 // CppSekai chart downloader (chartdl) - a separate, standalone tool.
 //
-// Downloads charts / BGM / jackets for Project SEKAI songs from unipjsk into the
-// game's charts\ folder, including every vocal version of a song, and writes the
-// metadata sidecar (<id4>.json) the game reads.
+// Downloads charts / BGM / jackets for Project SEKAI songs from the sekai.best
+// asset mirrors into the game's charts\ folder, including every vocal version of
+// a song, and writes the metadata sidecar (<id4>.json) the game reads.
 //
 // It shares nothing with the game: the UI is plain Win32 common controls
 // (ListView + edit + progress bar), Chinese, no skin - a utility, not the game.
@@ -515,7 +515,9 @@ std::string foldCase(const std::string& text)
 
 std::string jacketStem(const std::string& assetbundleName, int id)
 {
-    // Official assetbundle is "jacket_s_374"; unipjsk serves the *3 digit* stem.
+    // Official assetbundle is "jacket_s_374"; the mirrors serve the *3 digit*
+    // stem (and the 5-digit CN one, "jacket_s_11017", which also comes straight
+    // from the master table's assetbundleName).
     if (assetbundleName.rfind("jacket_s_", 0) == 0) {
         return assetbundleName;
     }
@@ -900,34 +902,57 @@ fs::path sidecarPath(const fs::path& dir, int id)
 // ---------------------------------------------------------------------------
 // Where the files come from
 //
-// Three sources, picked by id:
-//   * id <  10000 - the Japanese server table. **谱面**走 Sekai Viewer 的 JP 镜像
-//     （`storage.sekai.best/sekai-jp-assets`），音频 / 曲绘仍走 unipjsk。
-//   * id >= 10000 - CN-only songs (11001+). unipjsk does not carry them (every
-//     path 404s), but Sekai Viewer mirrors the CN asset bundle on S3, and the
-//     layout there differs: vocal assets are named vs_/se_/an_ instead of
-//     vocal_s_/sekai_/another_, jackets use the 5-digit "jacket_s_11017".
-//     两边的谱面都是 `<id4>_01/<diff>.txt`。
+// Two mirrors, picked by id - and since 2026-12-09 **both** of them serve
+// everything (charts, BGM, jackets), so the URL helpers all share one base:
+//   * id <  10000 - the Japanese server table. Sekai Viewer's JP mirror
+//     (`storage.sekai.best/sekai-jp-assets`): charts under /music/music_score/,
+//     BGM under /music/long/, jackets under /music/jacket/.
+//   * id >= 10000 - CN-only songs (11001+). `sekai-cn-assets` has the exact same
+//     layout (charts `<id4>_01/<diff>.txt`, BGM `<asset>/<asset>.mp3`, jackets
+//     `music/jacket/<stem>/<stem>.png`).
 // The id is a reliable discriminator - the JP table tops out at 804.
 //
-// 2026-12-04：**unipjsk 的 `/startapp/music/music_score/` 整个目录开始一律 403**
-// （任何文件名、任何 UA 都一样；同一台机器上的 jacket / mp3 还是 200，所以不是 IP
-// 或 UA 被封，是这个目录不再公开）。表现就是 chartdl 一片
-// `[fail] 0138_master.sus HTTP 403`、成功 0。换成 sekai.best 的 JP 镜像后
-// 内容逐字节相同（`0138_01/master.txt` 79390 B = 本地 `0138_master.sus` 79390 B）。
-// 老地址留着当兜底：镜像偶尔会缺一首刚上的歌，而 unipjsk 哪天恢复了也还能用。
+// 换源史（每一段都是实测，别凭印象改回去）：
+//
+// 2026-12-04：unipjsk 的 `/startapp/music/music_score/` 开始一律 403，谱面先换到
+//   上面的 JP 镜像（内容逐字节相同：`0138_01/master.txt` 79390 B = 本地
+//   `0138_master.sus` 79390 B）。
+//
+// 2026-12-09：**BGM / 曲绘也开始 403，这次查清了原因，而且不是"目录关了"**——
+//   unipjsk 在 Cloudflare 上加了一条**按 User-Agent 匹配的防火墙规则**：UA 里只要
+//   出现 `CppSekaiDownloader`（大小写不敏感、两个词必须连着写）就回 Cloudflare 的
+//   "Sorry, you have been blocked" 页，任何路径都一样。同一台机器上把 UA 换成
+//   `curl/8.0` / `CppSekai/1.0` / 空 UA 就全是 200/206；`SekaiDownloader/1.0`、
+//   `CppSekai-Downloader`（带连字符）、`CppSekai Downloader`（带空格）也都放行。
+//   也就是说它**不是泛化的反爬规则，是冲着本工具这条 UA 字符串加的**（见 CREDITS：
+//   assets.unipjsk.com 与上游 previewer 同属一个组织）。
+//
+//   后果就是 chartdl 一片 `[fail] xxx.mp3 request failed` / `HTTP 403`：谱面早就
+//   在 sekai.best 上没事，曲绘和 BGM 原来指着 unipjsk，于是整首"部分成功"。
+//   现在把 BGM / 曲绘也接到 sekai.best（实测 vs_/se_/an_ 的 mp3、jacket_s_075、
+//   jacket_s_11017 全部 200）。
+//
+// unipjsk 的老地址保留成**兜底**（chartUrlLegacy / audioUrlLegacy / jacketUrlLegacy）：
+// 镜像偶尔会缺一首刚上的歌，那条规则哪天撤了也还能用。别把兜底当成主路径 ——
+// 它现在对我们必 403，日志里看到 unipjsk + `HTTP 403` 就说明规则还在。
 // ---------------------------------------------------------------------------
 constexpr int kCnIdMin = 10000;
 constexpr const char* kCnAssetBase = "https://storage.sekai.best/sekai-cn-assets";
 constexpr const char* kJpAssetBase = "https://storage.sekai.best/sekai-jp-assets";
 
-std::string chartUrl(const Song& song, const char* diff)
+// 主源：日服走 JP 镜像、国服独占走 CN 镜像，两边的目录布局一样。
+const char* assetBase(int id)
 {
-    const char* base = song.id >= kCnIdMin ? kCnAssetBase : kJpAssetBase;
-    return std::string(base) + "/music/music_score/" + id4(song.id) + "_01/" + diff + ".txt";
+    return id >= kCnIdMin ? kCnAssetBase : kJpAssetBase;
 }
 
-// 老的 unipjsk 谱面地址（现在 403，只当兜底；CN 歌它没有）。
+std::string chartUrl(const Song& song, const char* diff)
+{
+    return std::string(assetBase(song.id)) + "/music/music_score/" + id4(song.id) + "_01/" + diff
+        + ".txt";
+}
+
+// 老的 unipjsk 谱面地址（对下载器 UA 必 403，只当兜底；CN 歌它没有）。
 std::string chartUrlLegacy(const Song& song, const char* diff)
 {
     if (song.id >= kCnIdMin) {
@@ -939,9 +964,15 @@ std::string chartUrlLegacy(const Song& song, const char* diff)
 std::string audioUrl(const VocalVersion& version, int id)
 {
     const std::string asset = version.asset.empty() ? id4(id) + "_01" : version.asset;
+    return std::string(assetBase(id)) + "/music/long/" + asset + "/" + asset + ".mp3";
+}
+
+std::string audioUrlLegacy(const VocalVersion& version, int id)
+{
     if (id >= kCnIdMin) {
-        return std::string(kCnAssetBase) + "/music/long/" + asset + "/" + asset + ".mp3";
+        return {};
     }
+    const std::string asset = version.asset.empty() ? id4(id) + "_01" : version.asset;
     return "https://assets.unipjsk.com/ondemand/music/long/" + asset + "/" + asset + ".mp3";
 }
 
@@ -960,9 +991,16 @@ std::string mvUrl(const Song& song, bool sekai, const char* ext)
 std::string jacketUrl(const Song& song)
 {
     const std::string stem = jacketStem(song.jacket, song.id);
+    return std::string(assetBase(song.id)) + "/music/jacket/" + stem + "/" + stem + ".png";
+}
+
+// 老的 unipjsk 曲绘地址（同上，只当兜底；CN 歌它没有）。
+std::string jacketUrlLegacy(const Song& song)
+{
     if (song.id >= kCnIdMin) {
-        return std::string(kCnAssetBase) + "/music/jacket/" + stem + "/" + stem + ".png";
+        return {};
     }
+    const std::string stem = jacketStem(song.jacket, song.id);
     return "https://assets.unipjsk.com/startapp/music/jacket/" + stem + "/" + stem + ".png";
 }
 
@@ -1150,11 +1188,14 @@ void queueSong(const Song& song, const Request& request, const fs::path& dir, bo
     }
     for (const size_t index : request.vocalIndexes) {
         if (index < song.vocals.size()) {
-            add(audioUrl(song.vocals[index], song.id), audioPath(dir, song.vocals[index], song.id));
+            // 镜像优先、unipjsk 兜底。同一个本地文件名，两个 URL 只是来源不同。
+            add(audioUrl(song.vocals[index], song.id), audioPath(dir, song.vocals[index], song.id),
+                audioUrlLegacy(song.vocals[index], song.id),
+                audioPath(dir, song.vocals[index], song.id));
         }
     }
     if (request.jacket) {
-        add(jacketUrl(song), jacketPath(dir, song));
+        add(jacketUrl(song), jacketPath(dir, song), jacketUrlLegacy(song), jacketPath(dir, song));
     }
     if ((request.mv & 1) != 0 && song.mvOriginal) {
         fs::create_directories(dir / "mv", ec);
@@ -1283,7 +1324,8 @@ void worker()
         const std::string primaryError = error;
         // 服务器给了 HTTP 状态就说明这个 URL 是死路，别重试，换 job 里那条备用
         // URL：404 = 这个镜像没有那个容器（2D MV 2026-12-03 从 .usm 换成 .mp4），
-        // 403 = 这个目录不再公开（unipjsk 的 music_score，2026-12-04 起）。
+        // 403 = 被 unipjsk 的 UA 规则挡了（2026-12-09 查清：规则匹配
+        // `CppSekaiDownloader` 这个 UA，见文件头「换源史」）。
         // 两个都只有"另一个 URL 也拿不到"才算失败。
         if (!ok && !fallbackUrl.empty() && error.rfind("HTTP ", 0) == 0) {
             out.close();
@@ -1431,9 +1473,10 @@ void printUsage()
         "                                          confirmation box (deletes for real,\n"
         "                                          so point --out at a scratch dir)\n"
         "\n"
-        "Source: scores from storage.sekai.best (sekai-jp-assets / sekai-cn-assets);\n"
-        "        BGM + jackets from assets.unipjsk.com; 2D MV from\n"
-        "        storage.exmeaning.com - see the URL helpers for the layout.\n");
+        "Source: charts / BGM / jackets from storage.sekai.best\n"
+        "        (sekai-jp-assets / sekai-cn-assets); 2D MV from\n"
+        "        storage.exmeaning.com. assets.unipjsk.com is only a fallback\n"
+        "        now - it answers 403 to this tool's User-Agent.\n");
 }
 
 // `--net-test [<songId>]`：把谱面 / 曲绘 / BGM / MV 各试一遍，逐条打 URL + 结果。
@@ -1454,38 +1497,67 @@ int runNetTest(int songId)
     std::printf("[net] song %s (%d, %d vocal version(s))\n", id4(song.id).c_str(), song.id,
         static_cast<int>(song.vocals.size()));
 
-    std::vector<std::string> urls;
-    urls.push_back(chartUrl(song, "master"));
-    urls.push_back(jacketUrl(song));
+    // 每条探测都带上"主源 + 兜底"两个地址：主源失败时把兜底也试一遍，这样
+    // "只是 unipjsk 那条规则在挡"和"整个镜像都没了"在日志里一眼能分开。
+    struct Probe
+    {
+        std::string primary;
+        std::string fallback;
+    };
+    std::vector<Probe> probes;
+    probes.push_back({chartUrl(song, "master"), chartUrlLegacy(song, "master")});
+    probes.push_back({jacketUrl(song), jacketUrlLegacy(song)});
     if (!song.vocals.empty()) {
-        urls.push_back(audioUrl(song.vocals.front(), song.id));
+        probes.push_back({audioUrl(song.vocals.front(), song.id),
+            audioUrlLegacy(song.vocals.front(), song.id)});
     }
     if (song.mvOriginal) {
-        urls.push_back(mvUrl(song, false, ".mp4"));
+        probes.push_back({mvUrl(song, false, ".mp4"), mvUrl(song, false, ".usm")});
     }
 
-    int failed = 0;
-    for (const std::string& url : urls) {
-        std::string error;
-        std::size_t bytes = 0;
-        const bool ok = http::get(url,
+    const auto fetch = [](const std::string& url, std::size_t& bytes, std::string& error) {
+        bytes = 0;
+        return http::get(url,
             [&](const char* data, size_t len, long long, long long) {
                 (void)data;
                 bytes += len;
                 return true;
             },
             error);
-        if (ok) {
-            std::printf("[net] OK   %8zu B  %s\n", bytes, url.c_str());
+    };
+
+    int failed = 0;
+    for (const Probe& probe : probes) {
+        std::string error;
+        std::size_t bytes = 0;
+        if (fetch(probe.primary, bytes, error)) {
+            std::printf("[net] OK   %8zu B  %s\n", bytes, probe.primary.c_str());
+            std::fflush(stdout);
+            continue;
+        }
+        ++failed;
+        std::printf("[net] FAIL          %s\n[net]      -> %s\n", probe.primary.c_str(),
+            error.c_str());
+        std::fflush(stdout);
+        if (probe.fallback.empty()) {
+            continue;
+        }
+        std::string fallbackError;
+        std::size_t fallbackBytes = 0;
+        if (fetch(probe.fallback, fallbackBytes, fallbackError)) {
+            std::printf("[net] 兜底 OK %8zu B  %s\n", fallbackBytes, probe.fallback.c_str());
         } else {
-            ++failed;
-            std::printf("[net] FAIL          %s\n[net]      -> %s\n", url.c_str(), error.c_str());
+            std::printf("[net] 兜底 FAIL      %s\n[net]      -> %s\n", probe.fallback.c_str(),
+                fallbackError.c_str());
         }
         std::fflush(stdout);
     }
-    std::printf("[net] %d ok, %d failed\n", static_cast<int>(urls.size()) - failed, failed);
+    std::printf("[net] %d ok, %d failed\n", static_cast<int>(probes.size()) - failed, failed);
     if (failed != 0) {
         std::printf("[net] 提示：\n"
+                    "        只有 unipjsk 那几条 403        -> 对方按 UA 封了本工具（规则匹配\n"
+                    "                                          CppSekaiDownloader），不是镜像故障；\n"
+                    "                                          主源 sekai.best 能用就没事\n"
                     "        403 且 TLS 那行没有 1.2  -> Win7 装 KB3140245（或打开\n"
                     "                                    DefaultSecureProtocols）后重启\n"
                     "        403 但 TLS 正常          -> 多半是系统代理在挡，\n"
@@ -2556,7 +2628,7 @@ namespace
                 };
                 create(L"BUTTON", L"数据来源与致谢", BS_GROUPBOX, -1, left, group3Y, width, group3H);
                 credit(0, L"谱面：sekai.best（storage.sekai.best）");
-                credit(1, L"BGM/曲绘：unipjsk（assets.unipjsk.com）");
+                credit(1, L"BGM/曲绘：sekai.best（unipjsk 兜底）");
                 credit(2, L"2D MV：exmeaning（storage.exmeaning.com）");
                 credit(3, L"感谢以上镜像站，以及 sekai-world 的 master 镜像。");
 

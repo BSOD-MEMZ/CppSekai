@@ -6,10 +6,10 @@
 #   bash setup.sh                # toolchain + assets
 #   bash setup.sh --assets-only  # assets only (for a binary release: no compiler)
 #   bash setup.sh --charts       # also download sample charts + BGM
-#     --charts 的谱面来自 Sekai Viewer 的 JP 镜像（storage.sekai.best），BGM 仍来自
-#     unipjsk。**2026-12-04 起 unipjsk 的 /startapp/music/music_score/ 整目录 403**
-#     （任何文件名 / UA 都一样，同一台机器上的曲绘和 mp3 仍是 200），所以谱面那条
-#     路径已经不能用了 —— 发布包里 setup.sh 还指着它正是"打包出来还是 403"的原因。
+#     --charts 的谱面和 BGM 都来自 Sekai Viewer 的 JP 镜像（storage.sekai.best）；
+#     unipjsk 只在镜像缺歌时兜底（它 2026-12-09 起按 UA 封了 chartdl，但 curl 的
+#     默认 UA 还能过）。老的那个 `/startapp/music/music_score/` 谱面路径已经不能用，
+#     发布包里 setup.sh 还指着它正是 2026-12-05 "打包出来还是 403" 的原因。
 set -e
 cd "$(dirname "$0")"
 
@@ -96,8 +96,9 @@ else
 fi
 
 # --- optional: sample charts + BGM -------------------------------------------
-# 谱面走 Sekai Viewer 的 JP 镜像（`<id4>_01/<难度>.txt`，内容与 unipjsk 原来那份
-# 逐字节相同）；BGM 仍走 unipjsk 的 ondemand（那条还有效）。
+# 谱面和 BGM 都走 Sekai Viewer 的 JP 镜像（`<id4>_01/<难度>.txt`、`music/long/...`，
+# 内容与 unipjsk 那份逐字节相同）。unipjsk 只在镜像缺歌时兜底：它 2026-12-09 起
+# 按 UA 封了 chartdl，curl 的默认 UA 还能过，所以这里留着当第二来源。
 # curl 一律带 -f：不带的话 403 / 404 会把错误页正文写进 .sus，游戏拿到一个"能读
 # 但没音符"的谱面，比直接失败更难查。
 if [ "$WITH_CHARTS" = "1" ]; then
@@ -119,6 +120,10 @@ if [ "$WITH_CHARTS" = "1" ]; then
         # BGM：先短版（セカイver），没有再试原曲完整版，和 CHARTS.md 写的顺序一致。
         if [ ! -f "charts/${id}.mp3" ]; then
             curl -sf --max-time 300 -o "charts/${id}.mp3" \
+                "https://storage.sekai.best/sekai-jp-assets/music/long/se_${id}_01/se_${id}_01.mp3" \
+            || curl -sf --max-time 300 -o "charts/${id}.mp3" \
+                "https://storage.sekai.best/sekai-jp-assets/music/long/${id}_01/${id}_01.mp3" \
+            || curl -sf --max-time 300 -o "charts/${id}.mp3" \
                 "https://assets.unipjsk.com/ondemand/music/long/se_${id}_01/se_${id}_01.mp3" \
             || curl -sf --max-time 300 -o "charts/${id}.mp3" \
                 "https://assets.unipjsk.com/ondemand/music/long/${id}_01/${id}_01.mp3" \

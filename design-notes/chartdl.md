@@ -139,3 +139,53 @@
   （`The 'Compress-Archive' command was found ... but the module could not be loaded`），
   包做完了却没有 zip。改用 .NET 的 `ZipFile.CreateFromDirectory(..., includeBaseDirectory: true)`，
   不依赖任何 PS 模块，且保持压缩包根目录是 `CppSekai-<ver>/`；生成失败会直接报错退出。
+
+### 2026-12-09：unipjsk 按 UA 封了下载器（不是镜像挂了）
+
+用户报「谱面下载器报错」。当时 `--net-test` 的输出是：
+
+```
+[net] OK      79390 B  https://storage.sekai.best/.../0138_01/master.txt
+[net] FAIL             https://assets.unipjsk.com/startapp/music/jacket/jacket_s_138/jacket_s_138.png
+[net]      -> HTTP 403
+[net] FAIL             https://assets.unipjsk.com/ondemand/music/long/vs_0138_01/vs_0138_01.mp3
+[net]      -> HTTP 403
+```
+
+**数据源本身一个都没炸**（同一天在旁边用 curl 全部 200/206）。真正的原因查出来是
+`assets.unipjsk.com` 在 Cloudflare 上加了一条**按 User-Agent 匹配的防火墙规则**：
+
+| UA | 结果 |
+|---|---|
+| `CppSekaiDownloader/1.0`（本工具的 UA，`WinHttpOpen` 里写死的） | **403** |
+| `CppSekaiDownloader` / `cppsekaiDownloader` → `xCppSekaiDownloader` / `CppSekaiDownloaderX` | **403**（子串匹配、大小写不敏感） |
+| `CppSekai/1.0`、`SekaiDownloader/1.0`、`CppSekai-Downloader`、`CppSekai Downloader` | 206 |
+| `curl/8.0`、`Mozilla/5.0`、空 UA | 206 |
+
+403 那一版是 Cloudflare 的 "Sorry, you have been blocked" 页（带 `CF-RAY`、不是 S3 的
+XML / nginx 的 403 页），所以是 WAF 规则，不是存储桶权限。**它只匹配"两个词连写"的
+`CppSekaiDownloader`**：换个名字、中间加连字符/空格都放行 —— 也就是说这不是泛化的
+反爬，是冲着本工具这条 UA 字符串加的（`assets.unipjsk.com` 和上游 previewer 同属一个
+组织，见 [CREDITS](../CREDITS.md)）。
+
+**顺手修正一条旧结论**：2026-12-04 记的"unipjsk 的 `music_score` 整目录 403、任何 UA
+都一样、是这个目录不再公开"应该也是这条规则的早期版本（当时只覆盖谱面目录）。现在
+同一台机器上换 UA 就能拿到 200，所以"任何 UA 都一样"是错的 —— 别拿它当证据。
+
+**改法**（没有去绕对方的黑名单，换 UA 属于绕过明确设置的限制）：
+
+1. **BGM / 曲绘改走 `storage.sekai.best`**（和谱面同一个镜像）：日服
+   `sekai-jp-assets/music/long/<asset>/<asset>.mp3`、`music/jacket/<stem>/<stem>.png`；
+   国服独占走 `sekai-cn-assets`，布局一模一样。实测 `vs_/se_/an_` 的 mp3、
+   `jacket_s_075`、`jacket_s_11017` 全是 200。
+2. **unipjsk 保留成兜底**（`chartUrlLegacy` / `audioUrlLegacy` / `jacketUrlLegacy`）：
+   镜像偶尔会缺一首刚上的歌，那条规则哪天撤了也还能用。它现在对我们是必 403，
+   **日志里出现 unipjsk + `HTTP 403` 就说明规则还在，不是新故障**。
+3. `--net-test` 每条探测都带上兜底地址：主源失败时会打 `[net] 兜底 OK/FAIL`，
+   "只有 unipjsk 403"和"整个镜像都没了"一眼能分开；提示里也加了这一条。
+4. 设置窗口的「数据来源与致谢」改成 `BGM/曲绘：sekai.best（unipjsk 兜底）`。
+
+**注意 `setup.sh` / `CHARTS.md` 里那套 curl 配方仍然有效**：curl 的默认 UA 不在黑名单里。
+这也意味着"下载器被拦、同一台机器 curl 能下"是可复现的 —— 排查时先看 exe 里的 UA，
+别再去猜 TLS。
+
