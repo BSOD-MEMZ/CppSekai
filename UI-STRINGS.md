@@ -764,7 +764,7 @@
 | `main.cpp:6133` | 多人演出 |
 | `main.cpp:6538` | 无 |
 | `main.cpp:6549` | 选择图片… |
-| `main.cpp:6577` | 版本 1.0.0.9 · 许可 AGPL-3.0-only |
+| `main.cpp:6577` | 版本 1.0.1.0 · 许可 AGPL-3.0-only |
 | `main.cpp:6583` | 策划 / 开发　xxt8582753（BSOD-MEMZ） |
 | `main.cpp:6585` | 测试　Shitakara4banme |
 | `main.cpp:6587` | 株洲市南方中学 · 2026 年 9 月 |

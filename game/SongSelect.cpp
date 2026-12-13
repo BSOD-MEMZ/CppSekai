@@ -6698,12 +6698,11 @@ int drawSongSelect(platform::Renderer& renderer, const std::vector<ChartEntry>& 
         const bool filteredOut = !groups.empty();
         ImGui::PushFont(body, 19.0f * k);
         emptyText(rowX, rowY + 20.0f * k, ImVec4(0.75f, 0.75f, 0.82f, 1.0f),
-            filteredOut ? "这个筛选条件下没有谱面。换个团体，或者点「筛选」把条件放开"
+            filteredOut ? "此筛选条件下没有谱面。"
                         : (kChartDlEnabled
                                ? "没有找到谱面。把 .sus 放到 charts/ 目录下，再按 F5 重新扫描"
-                               : "没有找到谱面。支持自制谱：.sus 直接放进 charts/，"
-                                 "Sonolus 谱包放进 charts/sonolus/，或用右上角菜单的"
-                                 "「导入谱面」选本地文件，按 F5 重新扫描"));
+                               : "请将 Sonolus 谱包放进 charts/sonolus/，或点击右上角菜单的"
+                                 "“导入谱面”选择本地文件，按 F5 重新扫描"));
         ImGui::PopFont();
         if (filteredOut) {
             ImGui::SetCursorScreenPos(ImVec2(rowX, rowY + 78.0f * k));
@@ -6724,7 +6723,7 @@ int drawSongSelect(platform::Renderer& renderer, const std::vector<ChartEntry>& 
             ImGui::PopFont();
             ImGui::PushFont(body, 17.0f * k);
             emptyText(rowX, rowY + 138.0f * k, ImVec4(0.6f, 0.6f, 0.68f, 1.0f),
-                "这会清掉团体页签、搜索框和「筛选」里的全部条件。");
+                "这会删除团体页签、搜索框和「筛选」里的全部条件。");
             ImGui::PopFont();
         }
         // A dead end otherwise: the player just installed the game and has no
