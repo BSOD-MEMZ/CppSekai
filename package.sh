@@ -174,6 +174,7 @@ cat > "$OUT/charts/放谱面到这里.txt" <<'EOF'
 把谱面文件放进来，在游戏里按 F5 重新扫描即可。
 游戏只认 <数字>.sus / <数字>_<难度>.sus，BGM 与曲绘按同样的命名放在同一层
 （BGM se_0374_01.mp3、曲绘 0374.png、元数据 0374.json）。
+也支持自制谱：Sonolus 谱包放进 charts/sonolus/ 即可。
 EOF
 fi
 

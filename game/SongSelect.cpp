@@ -6682,7 +6682,10 @@ int drawSongSelect(platform::Renderer& renderer, const std::vector<ChartEntry>& 
         ImGui::PushFont(body, 19.0f * k);
         emptyText(rowX, rowY + 20.0f * k, ImVec4(0.75f, 0.75f, 0.82f, 1.0f),
             filteredOut ? "这个筛选条件下没有谱面。换个团体，或者点「筛选」把条件放开"
-                        : "没有找到谱面。把 .sus 放到 charts/ 目录下，再按 F5 重新扫描");
+                        : (kChartDlEnabled
+                               ? "没有找到谱面。把 .sus 放到 charts/ 目录下，再按 F5 重新扫描"
+                               : "没有找到谱面。支持自制谱：.sus 直接放进 charts/，"
+                                 "Sonolus 谱包放进 charts/sonolus/，按 F5 重新扫描"));
         ImGui::PopFont();
         if (filteredOut) {
             ImGui::SetCursorScreenPos(ImVec2(rowX, rowY + 78.0f * k));
