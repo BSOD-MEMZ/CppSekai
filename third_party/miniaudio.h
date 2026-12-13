@@ -66911,6 +66911,28 @@ MA_API ma_result ma_decoder_init_vfs(ma_vfs* pVFS, const char* pFilePath, const 
             }
         }
     #endif
+    /* CPPSEKAI-PATCH: .ogg needs the same file-path attempt here that
+    ma_decoder_init_file() already has (its "ogg" extension check). Without it
+    an .ogg falls through to ma_decoder_init__internal() below, which sets the
+    stb_vorbis backend up from read/seek callbacks - stb_vorbis has no
+    callback-based *pull* API, so miniaudio runs it in push mode, whose length
+    is always 0 (see ma_stbvorbis_get_length_in_pcm_frames). Streaming sounds
+    (ma_sound_init_from_file with MA_SOUND_FLAG_STREAM - the song-select
+    preview) then fail their length query with MA_NOT_IMPLEMENTED and stay
+    silent; DECODE-mode sounds survive because they never ask. Routing ".ogg"
+    to ma_decoder_init_vorbis_from_file__internal() opens it through
+    stb_vorbis_open_filename() instead: pull mode, known length, real seeking.
+    The decoder keeps its pre-opened VFS handle (unused by this backend) and
+    ma_decoder_uninit() closes it as usual; the backend's own FILE* is closed
+    by ma_stbvorbis_uninit(). */
+    #ifdef MA_HAS_VORBIS
+        if (result != MA_SUCCESS && ma_path_extension_equal(pFilePath, "ogg")) {
+            result = ma_decoder_init_vorbis_from_file__internal(pFilePath, &config, pDecoder);
+            if (result != MA_SUCCESS) {
+                ma_decoder__on_seek_vfs(pDecoder, 0, ma_seek_origin_start);
+            }
+        }
+    #endif
     }
 
     /* If we still haven't got a result just use trial and error. Otherwise we can finish up. */
@@ -67037,6 +67059,28 @@ MA_API ma_result ma_decoder_init_vfs_w(ma_vfs* pVFS, const wchar_t* pFilePath, c
     #ifdef MA_HAS_MP3
         if (result != MA_SUCCESS && ma_path_extension_equal_w(pFilePath, L"mp3")) {
             result = ma_decoder_init_mp3__internal(&config, pDecoder);
+            if (result != MA_SUCCESS) {
+                ma_decoder__on_seek_vfs(pDecoder, 0, ma_seek_origin_start);
+            }
+        }
+    #endif
+    /* CPPSEKAI-PATCH: .ogg needs the same file-path attempt here that
+    ma_decoder_init_file() already has (its "ogg" extension check). Without it
+    an .ogg falls through to ma_decoder_init__internal() below, which sets the
+    stb_vorbis backend up from read/seek callbacks - stb_vorbis has no
+    callback-based *pull* API, so miniaudio runs it in push mode, whose length
+    is always 0 (see ma_stbvorbis_get_length_in_pcm_frames). Streaming sounds
+    (ma_sound_init_from_file with MA_SOUND_FLAG_STREAM - the song-select
+    preview) then fail their length query with MA_NOT_IMPLEMENTED and stay
+    silent; DECODE-mode sounds survive because they never ask. Routing ".ogg"
+    to ma_decoder_init_vorbis_from_file_w__internal() opens it through
+    stb_vorbis_open_filename() instead: pull mode, known length, real seeking.
+    The decoder keeps its pre-opened VFS handle (unused by this backend) and
+    ma_decoder_uninit() closes it as usual; the backend's own FILE* is closed
+    by ma_stbvorbis_uninit(). */
+    #ifdef MA_HAS_VORBIS
+        if (result != MA_SUCCESS && ma_path_extension_equal_w(pFilePath, L"ogg")) {
+            result = ma_decoder_init_vorbis_from_file_w__internal(pFilePath, &config, pDecoder);
             if (result != MA_SUCCESS) {
                 ma_decoder__on_seek_vfs(pDecoder, 0, ma_seek_origin_start);
             }
