@@ -264,5 +264,50 @@ XML / nginx 的 403 页），所以是 WAF 规则，不是存储桶权限。**�
 - `--list` 的输出**不掺** `[cfg]` 行（脚本要 grep 它），只有 `--net-test` / `--download`
   和 GUI 会打。
 
+### 2026-12-13：storage.sekai.best 要浏览器 UA + Accept —— 第一次「全量 403」（issue #2）
+
+用户报「chartdl 下载全部 403」：谱面 / 曲绘 / BGM / 2D MV，主源 `storage.sekai.best`
+和兜底 `assets.unipjsk.com` 同时拒，`--net-test 138` 给出 `0 ok, 3 failed`。和前两轮
+（unipjsk 按 UA 封、Win7 的 TLS1.0）都不同 —— 这次是**主源自己加了规则**。
+
+**实测矩阵（2026-12-13，curl，`0138_01/master.txt`）**：
+
+| UA | 无 `Accept` | `Accept: */*` |
+|---|---|---|
+| `CppSekaiDownloader/1.0`（旧默认） | 403 | 403 |
+| Chrome/131 浏览器 UA | 403 | **200** |
+| `CppSekai/1.0` / 空 UA / 无 UA 参数 | 403 | — |
+
+Cloudflare 的规则要求**浏览器型 UA 和 Accept 头同时满足**，缺一个都不行。旧版
+chartdl 两样都踩：`WinHttpSendRequest` 的 headers 一直是 `nullptr`（**连 Accept 头
+都没有**），默认 UA 又不是浏览器型。issue 报告人（yangren114514）在本地做了动态
+验证并给出最小补丁方向，上面的矩阵是独立复核（curl）的结果，一致。
+
+**修法**（两处，都很小）：
+
+1. `http::get` 的 `sendRequest` 恒带 `Accept: */*\r\n`（headersLength = -1，
+   NUL 结尾；多出的尾部 CRLF 就是头块结束符，无害）。
+2. `kDefaultUserAgent` 改成 Chrome/131 的 UA 串（issue 里实测通过的那组合）。
+   设置里 UA 的语义不变：空 = 跟随默认。**之前显式存过 `CppSekaiDownloader/1.0`
+   的用户仍会 403** —— 更新过的 `[tip]` 和 `--net-test` 提示会指回设置里改或留空。
+
+**连带变化：unipjsk 兜底部分「复活」**：它的规则只匹配 `CppSekaiDownloader` 子串，
+浏览器 UA 不再触发（2026-12-13 实测曲绘 206）。但 `music_score` / `ondemand` 两个
+目录现在直接 404，所以兜底实际上只剩曲绘还有用，别当主路径；日志里再见到
+unipjsk + 403，就是那条规则又在拦当前 UA（比如用户自定义了一个带该子串的 UA）。
+
+**顺带更新的两处指路文字**：worker 里的 `[tip] 403`（默认组合已能通，403 最常见
+的原因是自定义了非浏览器 UA）和 `--net-test` 的失败提示（新增「主源也 403」一条）。
+`ChartDlGuide` 匹配的是状态栏的「全部完成 / 下载完成」那几条，不受影响。
+
+**验证（2026-12-13，修后）**：
+
+- `--net-test 138` → `3 ok, 0 failed`（谱面 79,390 B / 曲绘 743,516 B / BGM 2,307,804 B，
+  与 issue 报告人修后的数字逐字节一致）；`--net-test 11001`（国服）谱面 / 曲绘 / BGM
+  全 OK（MV 那条 404 是 11001 本来就没有 MV，与本次无关）。全程无 403。
+- 真实下载 `--download 374 --diffs easy --vocals 0`（本地没有的歌）→
+  `downloaded 3, skipped 0, failed 0`，三个文件 + sidecar 都落盘；
+  已完整的 0138 / 0075 再跑 → `skipped 3, failed 0`，跳过逻辑不受影响。
+
 
 

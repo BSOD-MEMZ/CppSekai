@@ -66,11 +66,16 @@ namespace fs = std::filesystem;
 // layer reports its TLS setup through it.
 void note(const std::string& text);
 
-// User-Agent（2026-12-09 起可以在 设置 → 修改下载源… 里改）。默认就是原来那个；
-// 有的镜像会按 UA 拦人（unipjsk 就是这么封的），也有的只认浏览器 UA。
+// User-Agent（2026-12-09 起可以在 设置 → 修改下载源… 里改）。
+// 默认值原来是 `CppSekaiDownloader/1.0`，2026-12-13 起改成浏览器 UA（issue #2）：
+// storage.sekai.best 的 Cloudflare 规则要求**浏览器型 UA + Accept 头同时满足**，
+// 非浏览器 UA 一律 403（带不带 Accept 都一样）；unipjsk 那条按 `CppSekaiDownloader`
+// 子串封的规则，浏览器 UA 也不再触发。实测矩阵见「换源史」。
 // 放在 namespace http 之前：WinHttpOpen 在**会话创建时**才用它，而会话是每线程一个
 // —— 所以改完之后已经在跑的下载不受影响，新排的队列（新线程）才用新值。
-constexpr const char* kDefaultUserAgent = "CppSekaiDownloader/1.0";
+constexpr const char* kDefaultUserAgent =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/131.0.0.0 Safari/537.36";
 std::string gHttpUserAgent = kDefaultUserAgent;
 
 namespace http
@@ -355,7 +360,13 @@ bool get(const std::string& url, const std::function<bool(const char*, size_t, l
         }
     }
     bool ok = false;
-    if (request != nullptr && a.sendRequest(request, nullptr, 0, nullptr, 0, 0, 0) != 0
+    // Accept 必须带：storage.sekai.best 的 Cloudflare 规则要求「浏览器 UA + Accept」
+    // 同时满足，没有 Accept 的请求连浏览器 UA 都 403（2026-12-13 实测，issue #2，
+    // 矩阵见「换源史」）。headersLength 传 -1 = NUL 结尾；WinHTTP 会把它和
+    // 自己加的 Host / Connection / User-Agent 等头合并，尾部的 \r\n 多一个也无妨
+    // （空头行就是头块结束符）。
+    constexpr wchar_t kAcceptHeader[] = L"Accept: */*\r\n";
+    if (request != nullptr && a.sendRequest(request, kAcceptHeader, -1, nullptr, 0, 0, 0) != 0
         && a.receiveResponse(request, nullptr) != 0) {
         unsigned long status = 0;
         unsigned long statusLen = sizeof(status);
@@ -602,8 +613,9 @@ struct DlSettings
     std::string jpBase; // 日服镜像根，默认 sekai-jp-assets
     std::string cnBase; // 国服镜像根，默认 sekai-cn-assets
     std::string mvBase; // 2D MV 根，默认 exmeaning 的 live/2dmode
-    // 自定义 User-Agent（2026-12-09）：空 = 内置的 CppSekaiDownloader/1.0。
-    // 镜像按 UA 拦人（unipjsk）时填一个它能接受的，比如 curl/8.0。
+    // 自定义 User-Agent（2026-12-09）：空 = 内置的浏览器 UA（2026-12-13 起默认是
+    // Chrome/131，原来是 CppSekaiDownloader/1.0，见 kDefaultUserAgent）。
+    // 镜像按 UA 拦人时填一个它能接受的 —— 现在多数站要的就是浏览器型 UA。
     std::string userAgent;
 };
 
@@ -991,9 +1003,22 @@ fs::path sidecarPath(const fs::path& dir, int id)
 //   现在把 BGM / 曲绘也接到 sekai.best（实测 vs_/se_/an_ 的 mp3、jacket_s_075、
 //   jacket_s_11017 全部 200）。
 //
+// 2026-12-13：**主源 storage.sekai.best 也开始 403 了（issue #2）**，而且这次不是
+//   "按我们的 UA 封"，是 Cloudflare 规则要求**两样同时满足**：浏览器型 UA + Accept 头。
+//   实测矩阵（curl，`0138_01/master.txt`）：
+//     CppSekaiDownloader/1.0 + 无 Accept → 403；  + Accept: */* → 403
+//     Chrome/131 浏览器 UA  + 无 Accept → 403；  + Accept: */* → **200**
+//     CppSekai/1.0 / 空 UA / 无 UA 参数 + 无 Accept → 403
+//   旧版 chartdl 两样都踩：`WinHttpSendRequest` 的 headers 一直是 nullptr（**连
+//   Accept 头都没有**），默认 UA 又不是浏览器型 —— 于是谱面 / 曲绘 / BGM / MV 全挂，
+//   兜底 unipjsk 那条 UA 规则也还在，就是用户看到的"全部 403"。修法：sendRequest
+//   恒带 `Accept: */*`（见 http::get），默认 UA 改浏览器型（见 kDefaultUserAgent）。
+//
 // unipjsk 的老地址保留成**兜底**（chartUrlLegacy / audioUrlLegacy / jacketUrlLegacy）：
-// 镜像偶尔会缺一首刚上的歌，那条规则哪天撤了也还能用。别把兜底当成主路径 ——
-// 它现在对我们必 403，日志里看到 unipjsk + `HTTP 403` 就说明规则还在。
+// 镜像偶尔会缺一首刚上的歌。浏览器 UA 下它那条 `CppSekaiDownloader` 子串规则不再
+// 触发（2026-12-13 实测曲绘 206），但 music_score / ondemand 两个目录现在直接 404 ——
+// 兜底实际上只剩曲绘还有用。别把它当成主路径；日志里再看到 unipjsk + `HTTP 403`，
+// 说明它的规则又在拦当前这个 UA（比如用户自定义了一个带 CppSekaiDownloader 的 UA）。
 // ---------------------------------------------------------------------------
 constexpr int kCnIdMin = 10000;
 
@@ -1428,11 +1453,12 @@ void worker()
                     // 403" 到底是镜像给的还是 TLS 谈不下来根本分不清（403 是
                     // 换源兜底那条 URL 报的也很常见）。
                     note("[http] " + targetUrl + " -> " + error);
-                    // 403 只提示一次：这是"镜像不让我们下"（最常见就是按 UA 封），
-                    // 唯一能自救的动作是换源 —— 而换源入口在设置里，用户不一定知道
-                    // 有它（2026-12-09 加自定义下载源时就为这个场景）。
+                    // 403 只提示一次：默认 UA 已是浏览器型、Accept 也恒带（2026-12-13），
+                    // 再见到 403 多半是"用户自定义的 UA 不是浏览器型"，或者镜像又改了规则。
+                    // 自救入口在设置里，用户不一定知道有它（2026-12-09 加自定义下载源时就为这个场景）。
                     if (error.rfind("HTTP 403", 0) == 0 && !gShowedSourceTip.exchange(true)) {
-                        note("[tip] 403 = 这个镜像拒绝本工具（可能按 UA 封了）。可以换一个镜像："
+                        note("[tip] 403 = 镜像拒绝了请求。默认 UA 已是浏览器型、Accept 已内置；"
+                             "若自定义过 User-Agent，请改成浏览器 UA 或留空。也可以换镜像："
                              "设置 → 数据来源与致谢 → 修改下载源…（或者用 --net-test 看是哪条挂了）");
                     }
                 }
@@ -1683,14 +1709,17 @@ int runNetTest(int songId)
     std::printf("[net] %d ok, %d failed\n", static_cast<int>(probes.size()) - failed, failed);
     if (failed != 0) {
         std::printf("[net] 提示：\n"
-                    "        只有 unipjsk 那几条 403        -> 对方按 UA 封了本工具（规则匹配\n"
-                    "                                          CppSekaiDownloader），不是镜像故障；\n"
-                    "                                          主源 sekai.best 能用就没事\n"
+                    "        主源也 403            -> storage.sekai.best 要求浏览器 UA + Accept 头\n"
+                    "                                  （默认已内置；chartdl.json 里自定义过 UA 的话，\n"
+                    "                                  改回浏览器型或留空）\n"
+                    "        只有 unipjsk 那几条 403 -> 它的规则又在拦当前 UA（匹配\n"
+                    "                                  CppSekaiDownloader 子串），不是镜像故障；\n"
+                    "                                  主源 sekai.best 能用就没事\n"
                     "        403 且 TLS 那行没有 1.2  -> Win7 装 KB3140245（或打开\n"
                     "                                    DefaultSecureProtocols）后重启\n"
                     "        403 但 TLS 正常          -> 多半是系统代理在挡，\n"
                     "                                    试试 netsh winhttp reset proxy\n"
-                    "        winhttp 12175 / 12157    -> TLS 握手被拒（同上第一条）\n"
+                    "        winhttp 12175 / 12157    -> TLS 握手被拒（同「TLS 没有 1.2」那条）\n"
                     "        换个镜像                 -> 设置 → 修改下载源…（自检和真实下载\n"
                     "                                    用同一套地址；也可以直接改 chartdl.json 的\n"
                     "                                    jpBase / cnBase / mvBase）\n");
