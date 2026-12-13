@@ -463,6 +463,10 @@ bash build.sh          # 仅需 Git Bash；产物 build/cppsekai.exe + SDL2.dll 
 - SDL2 的 MinGW 导入库需要额外链接 imm32/setupapi/version/oleaut32，且要自己 stub 三个屏保符号（`ScreenSaverProc` 等，在 main.cpp 顶部）。
 - **`main.cpp` 必须在 include SDL.h 之前 `#define SDL_MAIN_HANDLED`**，否则 SDL.h 把 main 重定义为 SDL_main，程序会变成"秒退且无输出"。
 - miniaudio 的实现（`MINIAUDIO_IMPLEMENTATION`）只在 `platform/Audio.cpp` 里定义一次。
+  **ogg 靠 stb_vorbis 后端**：`stb_vorbis.c`（third_party，v1.25）必须在 miniaudio.h
+  之前 include（miniaudio 靠它的 include guard 点亮 `MA_HAS_VORBIS`），且它泄的
+  `C`/`L`/`R` 三个单字母宏要在拉 Windows 头之前 `#undef`（撞 winnt.h 的位段）。
+  没接之前 .ogg 一律静默失败 —— Sonolus 曲包的 .imported/ 音频就是 ogg。
 - **警告开关 2026-09-21 起是开着的，保持 0 警告**：`CXXFLAGS` 有 `-Wall -Wextra`（另有
   `-Wno-unused-parameter` 给回调签名、`-Wno-missing-field-initializers` 给 stb）。
   **`SOURCES` 要留在一律 `<全量构建> → 0 warning` 的状态**——新代码第一次报警告的场合，

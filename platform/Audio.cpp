@@ -3,6 +3,31 @@
 #define MINIAUDIO_IMPLEMENTATION
 #endif
 
+// stb_vorbis 必须在 Audio.hpp（里面拉 miniaudio.h）**之前**进来：miniaudio 的
+// Vorbis 后端（ma_stbvorbis）只在看见 stb_vorbis 定义的
+// STB_VORBIS_INCLUDE_STB_VORBIS_H 时才编译（MA_HAS_VORBIS，见 miniaudio.h 里
+// "#ifdef STB_VORBIS_INCLUDE_STB_VORBIS_H" 那两处）。不拉它，.ogg 会在
+// ma_sound_init_from_file 直接失败 —— Sonolus 曲包解包出的 .imported/
+// chart_audio.ogg 没声音就是这个（2026-12-13 修）。
+//
+// stb repo 现在把单文件库叫 stb_vorbis.c（v1.25，public domain）；实现没有
+// IMPLEMENTATION 守卫，include 即编进本 TU。每个 TU 只 include 一次。
+#include "stb_vorbis.c"
+
+// stb_vorbis 把 C / L / R 三个单字母宏泄进全局命名空间（它 playback 那一节用来
+// 选声道），正好撞 winnt.h 里 IMAGE_ARM_RUNTIME_FUNCTION_ENTRY 的 R/L/C 位段 ——
+// 不在拉 Windows 头之前清掉，winnt.h 直接编不过（2026-12-13 撞到）。stb 自己的
+// 代码全在这个 include 里编完了，之后 undef 对它没有任何影响。
+#ifdef C
+#undef C
+#endif
+#ifdef L
+#undef L
+#endif
+#ifdef R
+#undef R
+#endif
+
 #include "Audio.hpp"
 #include "platform/Log.hpp"
 
