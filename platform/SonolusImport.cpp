@@ -1209,6 +1209,7 @@ void applyManifest(const nlohmann::json& manifest, Chart& chart)
     chart.artist = text("composer");
     chart.designer = text("arranger");
     chart.vocal = text("singer");
+    chart.videoFileName = text("videoFileName");
     chart.difficulty = text("musicDifficultyType");
     const auto level = manifest.find("playLevel");
     if (level != manifest.end() && level->is_number_integer()) {
@@ -1301,6 +1302,26 @@ bool isImageMember(const std::string& name)
     return false;
 }
 
+// The 2D MV a pack may carry (OpenSekai / atlas manifest "videoFileName").
+// Only the two containers the game's VideoPlayer can actually open: ffmpeg-min
+// has the mov demuxer + h264 decoder and the usm demuxer + mpeg1, nothing else
+// (platform/VideoPlayer.hpp).
+const std::vector<std::string>& videoExtensions()
+{
+    static const std::vector<std::string> extensions{".mp4", ".usm"};
+    return extensions;
+}
+
+bool isVideoMember(const std::string& name)
+{
+    for (const std::string& extension : videoExtensions()) {
+        if (hasExtension(name, {extension.c_str()})) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // Preference order for the audio / jacket member of a package: the obvious
 // names first, then anything with a matching extension.
 int rankAudioMember(const std::string& name)
@@ -1328,6 +1349,20 @@ int rankImageMember(const std::string& name)
     }();
     if (lower.find("cover") != std::string::npos || lower.find("jacket") != std::string::npos
         || lower.find("bg") != std::string::npos) {
+        return 0;
+    }
+    return 1;
+}
+
+int rankVideoMember(const std::string& name)
+{
+    const std::string lower = [&] {
+        std::string value = name;
+        std::transform(value.begin(), value.end(), value.begin(),
+            [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return value;
+    }();
+    if (lower.find("video") != std::string::npos || lower.find("mv") != std::string::npos) {
         return 0;
     }
     return 1;
@@ -1460,6 +1495,17 @@ bool readFromDirectory(const fs::path& dir, Chart& chart, std::string& error)
     };
     chart.bgmPath = pickFile(audioExtensions(), rankAudioMember, std::string{});
     chart.coverPath = pickFile(imageExtensions(), rankImageMember, std::string{});
+    // 2D MV: the manifest's videoFileName first, then any .mp4 / .usm file.
+    // A directory package carries the file itself - nothing to extract.
+    if (!chart.videoFileName.empty()) {
+        const fs::path candidate = dir / path_utf8::toPath(chart.videoFileName);
+        if (fs::exists(candidate, ec)) {
+            chart.mvPath = path_utf8::fromPath(candidate);
+        }
+    }
+    if (chart.mvPath.empty()) {
+        chart.mvPath = pickFile(videoExtensions(), rankVideoMember, std::string{});
+    }
     return true;
 }
 
@@ -1512,6 +1558,7 @@ bool readFromZip(const std::vector<std::uint8_t>& raw, const fs::path& path, Cha
         }
         const ZipEntry* audio = nullptr;
         const ZipEntry* cover = nullptr;
+        const ZipEntry* video = nullptr;
         for (const ZipEntry& entry : entries) {
             if (entry.name.empty() || entry.name.back() == '/') {
                 continue;
@@ -1521,6 +1568,20 @@ bool readFromZip(const std::vector<std::uint8_t>& raw, const fs::path& path, Cha
             }
             if (cover == nullptr && isImageMember(entry.name)) {
                 cover = &entry;
+            }
+            if (video == nullptr && isVideoMember(entry.name)) {
+                video = &entry;
+            }
+        }
+        // The manifest names the MV member explicitly ("videoFileName"); it
+        // wins over "the first .mp4 / .usm we find" when both exist.
+        if (!chart.videoFileName.empty()) {
+            for (const ZipEntry& entry : entries) {
+                if (isVideoMember(entry.name)
+                    && fs::path(entry.name).filename().string() == chart.videoFileName) {
+                    video = &entry;
+                    break;
+                }
             }
         }
         if (audio != nullptr) {
@@ -1533,6 +1594,12 @@ bool readFromZip(const std::vector<std::uint8_t>& raw, const fs::path& path, Cha
             std::string extractError;
             if (!extractZipMember(raw, *cover, path, chart.coverPath, extractError)) {
                 chart.warnings.push_back("曲绘解包失败：" + extractError);
+            }
+        }
+        if (video != nullptr) {
+            std::string extractError;
+            if (!extractZipMember(raw, *video, path, chart.mvPath, extractError)) {
+                chart.warnings.push_back("2D MV 解包失败：" + extractError);
             }
         }
         return true;
@@ -1596,9 +1663,12 @@ bool readFromZip(const std::vector<std::uint8_t>& raw, const fs::path& path, Cha
     if (!parseLevelData(root, bgmOffsetOf(root), chart, error)) {
         return false;
     }
-    // Audio / jacket that shipped inside the package, next to level.json.
+    // Audio / jacket / 2D MV that shipped inside the package, next to
+    // level.json. A level pack has no manifest, so the MV is the first
+    // .mp4 / .usm member there.
     const ZipEntry* audio = nullptr;
     const ZipEntry* cover = nullptr;
+    const ZipEntry* video = nullptr;
     for (const ZipEntry& entry : entries) {
         if (entry.name.empty() || entry.name.back() == '/') {
             continue;
@@ -1608,6 +1678,9 @@ bool readFromZip(const std::vector<std::uint8_t>& raw, const fs::path& path, Cha
         }
         if (cover == nullptr && isImageMember(entry.name)) {
             cover = &entry;
+        }
+        if (video == nullptr && isVideoMember(entry.name)) {
+            video = &entry;
         }
     }
     if (audio != nullptr) {
@@ -1620,6 +1693,12 @@ bool readFromZip(const std::vector<std::uint8_t>& raw, const fs::path& path, Cha
         std::string extractError;
         if (!extractZipMember(raw, *cover, path, chart.coverPath, extractError)) {
             chart.warnings.push_back("曲绘解包失败：" + extractError);
+        }
+    }
+    if (video != nullptr) {
+        std::string extractError;
+        if (!extractZipMember(raw, *video, path, chart.mvPath, extractError)) {
+            chart.warnings.push_back("2D MV 解包失败：" + extractError);
         }
     }
     return true;
@@ -1766,6 +1845,9 @@ std::string summary(const Chart& chart)
     } else {
         text += ", " + std::to_string(chart.singleNotes) + " single / " + std::to_string(chart.slides) + " slides ("
             + std::to_string(chart.slidePoints) + " points), " + std::to_string(chart.bpmChanges) + " bpm change(s)";
+    }
+    if (!chart.mvPath.empty()) {
+        text += ", 2D MV";
     }
     if (chart.hasTimeScale) {
         text += ", time-scale -> per-note speedRatio";

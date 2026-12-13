@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # 造一份只认 2D MV 容器/编码的 ffmpeg 静态库，给 CppSekai 的 2D MV 播放用。
 #
-# 两代资源都要能解：
+# 三代资源都要能解：
 #   * 2026-12-03 之前镜像发的是游戏原包 `.usm`：usm demuxer + mpeg1video；
-#   * 之后同一目录换成了 H.264 `.mp4`（576x328 / 24fps）：mov demuxer + h264。
+#   * 之后同一目录换成了 H.264 `.mp4`（576x328 / 24fps）：mov demuxer + h264；
+#   * 2026-12-13 起 Sonolus 曲包自带的 2D MV（manifest `videoFileName`）也认
+#     `.mp4`，社区包出现过 HEVC（hvc1）—— mov demuxer + h265。
 # 其余仍然全关，比全量 ffmpeg 小一个数量级。
 #
 # 产物：third_party/ffmpeg-min/{include,lib}
@@ -12,7 +14,7 @@
 #
 # 为什么是自己编而不是下预编译：
 #   * 官方 build 全是全量，102 MB 起步；
-#   * 我们只要 usm/mov demuxer、mpeg1video/h264 解码、swscale 的 YUV→RGBA。 
+#   * 我们只要 usm/mov demuxer、mpeg1video/h264/h265 解码、swscale 的 YUV→RGBA。 
 #
 # 许可：configure 默认 --disable-gpl，产物是 **LGPL v2.1 or later**。
 #   本项目整体 AGPL-3.0 且开源，静态链接 LGPL 合规（满足"可重新链接"义务：
@@ -48,7 +50,10 @@ if [ ! -x "$ROOT/build/make/bin/make.exe" ]; then
     echo "[1/4] fetch make"
     curl -sL -o "$DL/make.zip" \
         "https://downloads.sourceforge.net/project/ezwinports/make-${MAKE_VER}-without-guile-w32-bin.zip"
-    python -c "import zipfile;zipfile.ZipFile(r'$DL/make.zip').extractall(r'$ROOT/build/make')"
+    # ⚠ python -c 里的路径必须 cygpath -m 转成 Windows 形式：MSYS 只自动转换
+    #   「长得像路径的独立参数」，-c 代码串里的 /d/... 原样传给 Windows python
+    #   就是 FileNotFoundError（2026-12-13 踩）。
+    python -c "import zipfile;zipfile.ZipFile(r'$(cygpath -m "$DL/make.zip")').extractall(r'$(cygpath -m "$ROOT/build/make")')"
 fi
 export PATH="$ROOT/build/make/bin:$PATH"
 
@@ -74,6 +79,9 @@ cd "$SRC/ffmpeg-$FFMPEG_VER"
 mkdir -p "$ROOT/build/tmp"
 export TMPDIR="$(cygpath -m "$ROOT/build/tmp")"
 
+# ⚠ HEVC 解码器的组件名是 "hevc"（ff_hevc_decoder / CONFIG_HEVC_DECODER），不是
+#   "h265"：--enable-decoder=h265 不报错但静默不生效（2026-12-13 踩）。注释不能
+#   插进下面的续行里，会截断 configure 命令。
 ./configure \
     --prefix="$(cygpath -m "$OUT")" \
     --target-os=mingw32 --arch=x86_64 \
@@ -85,8 +93,10 @@ export TMPDIR="$(cygpath -m "$ROOT/build/tmp")"
     --enable-demuxer=mov \
     --enable-decoder=mpeg1video \
     --enable-decoder=h264 \
+    --enable-decoder=hevc \
     --enable-parser=mpegvideo \
     --enable-parser=h264 \
+    --enable-parser=hevc \
     --enable-protocol=file,pipe \
     --enable-filter=scale,format,null,anull \
     --enable-swscale --enable-avcodec --enable-avformat --enable-avutil

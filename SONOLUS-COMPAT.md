@@ -310,6 +310,18 @@ sidecar（曲名 / 作曲 / `fillerSec`），把它当 LevelData 试一遍等于
    解包出来的音频也不会每帧重写。
 5. **失败不吞**：解析失败会在 `[sonolus]` 日志里留一行原因，选曲列表里不会出现
    半张谱（`scanSonolusFolder` 只收成功的那几条）。
+6. **曲包自带的 2D MV**（2026-12-13）：OpenSekai / atlas 的 manifest 有
+   `videoFileName`（`.mp4` / `.usm`）。导入时和音频 / 曲绘一起解包到
+   `.imported/<包名>_video.mp4`（LevelData 包没有 manifest，取包里第一个
+   `.mp4` / `.usm` 成员），经 `Chart::mvPath` → `ChartEntry::mvPath` 带出来：
+   选曲行挂绿色 2D 徽章（`mvMask` 也置 bit1，筛选弹窗认它），最终确认页给
+   MV 按钮；演出 `mvMode=2` 时直接播这份文件 —— **不走 `mv/<id4>.*` 约定**
+   （社区谱没有 musicId）。VideoPlayer 只认 `.mp4` / `.usm`：ffmpeg-min 的
+   解码器是 usm+MPEG1 / mov+H.264 / mov+HEVC（社区包的 MV 出现过 HEVC，
+   2026-12-13 给 build_ffmpeg_min.sh 补了 hevc）。
+   解码在 worker 线程上追目标帧（首帧直接 seek，不同步 pump 整局 backlog），
+   解不动的（4K@60 这类在慢机器上追不上实时）开 MV 5 秒宽限后落后超过 1 秒
+   就还给曲绘底板并记一行 `[mv] decode too slow`，本局粘性不再切回。
 
 ### 8.3 怎么验
 

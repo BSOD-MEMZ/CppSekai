@@ -1958,6 +1958,7 @@ bool sonolusChartEntry(const std::string& path, ChartEntry& entry, std::string& 
     entry.level = chart.level;
     entry.bgmPath = chart.bgmPath;
     entry.coverPath = chart.coverPath;
+    entry.mvPath = chart.mvPath;
     entry.audioStartSec = chart.fillerSec;
     if (!chart.difficulty.empty()) {
         entry.difficulty = difficultyFromNumber(chart.difficulty);
@@ -1978,6 +1979,9 @@ bool sonolusChartEntry(const std::string& path, ChartEntry& entry, std::string& 
     }
     entry.musicId = musicIdFromStem(stem);
     entry.mvMask = musicMvMask(entry.musicId);
+    if (!chart.mvPath.empty()) {
+        entry.mvMask |= 2u; // bit1 = 2D MV: the pack carries its own video
+    }
     entry.newlyWritten = musicIsNewlyWritten(entry.musicId);
 
     // P4：一行降级说明，只写**真的**丢了东西的情况 —— 每张谱都挂一句"可能已
@@ -3764,8 +3768,9 @@ namespace
         static const MenuCellDef kMenuCells[] = {
             {"音乐商店", "store", 40.0f, 40.0f, 56.0f, 96.4f, 392.0f, 184.0f, true, CmdDownload},
             // 和音乐商店同一个格子：开关关着时画「导入谱面」（导入本地谱面不依赖
-            // chartdl）；开关开着时这格被跳过，抽屉回到原来八格。
-            {"导入谱面", "import", 40.0f, 40.0f, 56.0f, 96.4f, 392.0f, 184.0f, true, CmdImportCharts},
+            // chartdl）；开关开着时这格被跳过，抽屉回到原来八格。图标直接用音乐
+            // 商店那颗（2026-12-13 用户要求：import.png 不如 store 一眼能懂）。
+            {"导入谱面", "store", 40.0f, 40.0f, 56.0f, 96.4f, 392.0f, 184.0f, true, CmdImportCharts},
             {"猜歌", "guess", 40.0f, 40.0f, 456.0f, 96.4f, 392.0f, 184.0f, true, CmdGuess},
             {"刷新列表", "refresh", 40.0f, 40.0f, 56.0f, 287.4f, 392.0f, 184.0f, true, CmdRescan},
             {"设置", "musicsetting", 40.0f, 40.0f, 456.0f, 287.4f, 392.0f, 184.0f, true, CmdSettings},
@@ -4491,7 +4496,9 @@ namespace
             // are 2D MVs, so mvMode 2 covers either; there is no 3D renderer, so
             // mode 1 is never offered.
             const SongBadges& mb = songBadges(entry.musicId);
-            const bool has2d = mb.original || mb.mv2d;
+            // A Sonolus pack's 2D MV has no musicId (songBadges keys on the
+            // mv/ folder), so the pack's own video counts as has2d too.
+            const bool has2d = mb.original || mb.mv2d || !entry.mvPath.empty();
             if (mvMode == 1) {
                 mvMode = 0; // 3D/original MV is not implemented
             }
@@ -6862,7 +6869,14 @@ int drawSongSelect(platform::Renderer& renderer, const std::vector<ChartEntry>& 
         // green 2D MV. No 3D badge - we do not render 3D MVs.
         const auto drawMvBadges = [&](const ImVec2& r0, const ImVec2& r1, bool highlight) {
             const SongBadges& badges = songBadges(g.musicId);
-            if (!badges.original && !badges.mv2d) {
+            // Sonolus packs have no musicId: their 2D MV lives in entry.mvPath.
+            bool sonolusMv = false;
+            for (int d = 0; d < kDiffCount && !sonolusMv; ++d) {
+                if (g.idx[d] >= 0 && !entries[static_cast<size_t>(g.idx[d])].mvPath.empty()) {
+                    sonolusMv = true;
+                }
+            }
+            if (!badges.original && !badges.mv2d && !sonolusMv) {
                 return;
             }
             const float bs = compactH / 144.0f;
@@ -6883,7 +6897,7 @@ int drawSongSelect(platform::Renderer& renderer, const std::vector<ChartEntry>& 
             };
             const BadgeDef defs[] = {
                 {badges.original, "label_line_m_dbl_bl", "原曲", IM_COL32(102, 204, 255, 255)},
-                {badges.mv2d, "label_line_m_dbl_gn", "2D", IM_COL32(119, 238, 221, 255)},
+                {badges.mv2d || sonolusMv, "label_line_m_dbl_gn", "2D", IM_COL32(119, 238, 221, 255)},
             };
             float bx = bx0;
             for (const BadgeDef& def : defs) {

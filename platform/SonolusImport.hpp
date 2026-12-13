@@ -48,6 +48,14 @@ struct Chart
     // next to the archive (see the .imported note in the .cpp).
     std::string bgmPath;
     std::string coverPath;
+    // The pack's 2D MV (manifest "videoFileName", or any .mp4 / .usm member).
+    // Zips get it extracted next to the archive like audio / jacket; a package
+    // directory keeps the file itself. Empty = the pack carries no MV. Song
+    // select shows the green 2D badge and the play screen opens this file.
+    std::string mvPath;
+    // manifest hint: which member is the MV (applyManifest reads it; the
+    // directory / zip readers pick it before falling back to extension).
+    std::string videoFileName;
     double fillerSec = 0.0;
 
     // What the conversion had to throw away; also what P4 shows on screen.

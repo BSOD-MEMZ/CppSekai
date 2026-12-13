@@ -68,6 +68,11 @@ struct ChartEntry
     std::string sonolusFamily;
     // P4 的一行提示：转换降级了什么（变速 / 曲线 / 丢弃的音符）。空 = 没有降级。
     std::string sonolusNote;
+    // The 2D MV a Sonolus pack carried (extracted next to the archive, see
+    // platform/SonolusImport.cpp). Empty for everything else. When set the row
+    // gets the green 2D badge, the final page offers the MV button, and the
+    // play screen opens this file instead of looking for mv/<id4>.*.
+    std::string mvPath;
 };
 
 // Persisted play results, keyed by the chart's file name (e.g.

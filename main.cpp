@@ -117,10 +117,11 @@ std::string browseForChart(HWND owner, const std::string& initialDir)
 {
     wchar_t fileBuffer[MAX_PATH] = {};
     const std::wstring initialW = path_utf8::widen(initialDir);
+    // 两个分组就够（2026-12-13）：SUS / Sonolus 分开选没有意义 —— 两种谱面
+    // 都收，落点目录由扩展名决定（见 importSelectedCharts）。
     const std::wstring filter =
-        std::wstring(L"SUS 谱面 (*.sus)") + L'\0' + L"*.sus" + L'\0'
-        + L"Sonolus 谱面 (*.nsld;*.scp;*.nxsp;*.oskp;*.json)" + L'\0'
-        + L"*.nsld;*.scp;*.nxsp;*.oskp;*.json" + L'\0'
+        std::wstring(L"所有支持的谱面 (*.sus;*.nsld;*.scp;*.nxsp;*.oskp;*.zip;*.json)") + L'\0'
+        + L"*.sus;*.nsld;*.scp;*.nxsp;*.oskp;*.zip;*.json" + L'\0'
         + L"所有文件 (*.*)" + L'\0' + L"*.*" + L'\0';
 
     OPENFILENAMEW ofn{};
@@ -176,13 +177,14 @@ bool browseForCharts(HWND owner, const std::string& initialDir, std::vector<std:
     }
 
     dialog->SetOptions(FOS_ALLOWMULTISELECT | FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST);
-    const COMDLG_FILTERSPEC specs[3] = {
-        {L"SUS 谱面 (*.sus)", L"*.sus"},
-        {L"Sonolus 谱面 (*.nsld;*.scp;*.nxsp;*.oskp;*.zip;*.json)",
-            L"*.nsld;*.scp;*.nxsp;*.oskp;*.zip;*.json"},
+    // 两个分组（2026-12-13）：原来 SUS / Sonolus / 所有文件三分组 —— 前两个
+    // 对玩家没有意义（导入时按扩展名自动分流落点），合成「所有支持的谱面」。
+    const COMDLG_FILTERSPEC specs[2] = {
+        {L"所有支持的谱面 (*.sus;*.nsld;*.scp;*.nxsp;*.oskp;*.zip;*.json)",
+            L"*.sus;*.nsld;*.scp;*.nxsp;*.oskp;*.zip;*.json"},
         {L"所有文件 (*.*)", L"*.*"},
     };
-    dialog->SetFileTypes(3, specs);
+    dialog->SetFileTypes(2, specs);
     dialog->SetFileTypeIndex(1);
     dialog->SetTitle(L"导入谱面");
     const std::wstring initialW = path_utf8::widen(initialDir);
@@ -3567,8 +3569,11 @@ int main(int argc, char** argv)
     // Jacket whose stage backdrop is currently installed ("" = the default
     // plate). A CPU composite is only worth redoing when the song changes.
     std::string stageBackgroundFor;
-    // 2D MV（设置 > 演出 > MV）：子进程 ffmpeg 解码，每解码出一帧就更新一次
-    // 背景纹理。mvOpenedFor 记住已经为哪个谱面开过，避免每帧重开。
+    // 落后超过这么多帧（60fps 下 1 秒）就认定解码追不上实时：还给曲绘
+    // 底板并关掉解码器（见 MV pump 里的兜底）。见 mvTooHeavy。
+    constexpr int kMvMaxLagFrames = 60;
+    // 2D MV（设置 > 演出 > MV）：worker 线程 ffmpeg 解码，每解码出一帧
+    // 就更新一次背景纹理。mvOpenedFor 记住已经为哪个谱面开过，避免每帧重开。
     platform::VideoPlayer mvPlayer;
     std::string mvOpenedFor;
     int mvShownFrame = -1;
@@ -3583,6 +3588,11 @@ int main(int argc, char** argv)
     // does not, so the lag never returns to 0) - the last seconds of every song
     // would fall back to the plate.
     bool mvFrameCaughtUp = false;
+    // 粘性「这首 MV 解不动」：落后兜底触发过一次就保持到底（本局不再切回
+    // 视频，免得在视频和底板之间闪），换歌时重置。
+    bool mvTooHeavy = false;
+    // 开 MV 的时刻（uiClock）：解不动兜底的宽限期从这一刻算。
+    double mvOpenedAtSec = 0.0;
 
     AppState state = (susPath.empty() && sonolusPath.empty()) ? AppState::Select : AppState::Play;
     Session session;
@@ -11832,26 +11842,42 @@ int main(int argc, char** argv)
             // Sofdec2 `.usm`（里面一条 mpeg1 视频流、没有音频）。两种都由
             // VideoPlayer 用裁剪过的 ffmpeg 解成 RGBA 再传纹理。
             // 路径约定：<谱面目录>/mv/<id4>.mp4|.usm（chartdl 下的就是这里）。
+            // Sonolus 曲包自带的 MV 优先：导入时解包出来的那份（entry.mvPath，
+            // manifest 的 videoFileName），社区谱没有 musicId，走不到约定那条路。
             // ----------------------------------------------------------
             if (userSettings.mvMode == 2) {
                 if (mvOpenedFor != session.entry.susPath) {
                     mvOpenedFor = session.entry.susPath;
                     mvPlayer.close();
                     mvShownFrame = -1;
-                    if (session.entry.musicId > 0) {
-                        char id4[8] = {0};
-                        std::snprintf(id4, sizeof(id4), "%04d", session.entry.musicId);
-                        // chartdl 下两种版本：原曲 mv/<id4>.*、セカイ mv/<id4>_sekai.*。
-                        // 优先原曲（原作 2D 模式默认也是 original），没有再退セカイ。
-                        // 扩展名先 .mp4 再 .usm：镜像在 2026-12-03 把 2D MV 从
-                        // Sofdec2 .usm 换成了 H.264 .mp4，老的 .usm 仍然能播。
-                        const std::filesystem::path mvDir =
-                            std::filesystem::path(path_utf8::widen(session.entry.susPath))
-                                .parent_path()
-                            / "mv";
-                        std::filesystem::path mvFile;
-                        {
-                            std::error_code mvEc;
+                    mvTooHeavy = false;
+                    std::filesystem::path mvFile;
+                    std::string mvMissing; // why there is no MV, for the log
+                    {
+                        std::error_code mvEc;
+                        if (!session.entry.mvPath.empty()) {
+                            // Sonolus 曲包自带的 2D MV：导入时解包进 .imported/
+                            // 的那一份（manifest 的 videoFileName），不走
+                            // mv/<id4>.* 那套约定 —— 社区谱没有 musicId。
+                            const std::filesystem::path candidate =
+                                std::filesystem::path(path_utf8::widen(session.entry.mvPath));
+                            if (std::filesystem::exists(candidate, mvEc)) {
+                                mvFile = candidate;
+                            } else {
+                                mvMissing = "package video missing: " + session.entry.mvPath;
+                            }
+                        }
+                        if (mvFile.empty() && session.entry.musicId > 0) {
+                            char id4[8] = {0};
+                            std::snprintf(id4, sizeof(id4), "%04d", session.entry.musicId);
+                            // chartdl 下两种版本：原曲 mv/<id4>.*、セカイ mv/<id4>_sekai.*。
+                            // 优先原曲（原作 2D 模式默认也是 original），没有再退セカイ。
+                            // 扩展名先 .mp4 再 .usm：镜像在 2026-12-03 把 2D MV 从
+                            // Sofdec2 .usm 换成了 H.264 .mp4，老的 .usm 仍然能播。
+                            const std::filesystem::path mvDir =
+                                std::filesystem::path(path_utf8::widen(session.entry.susPath))
+                                    .parent_path()
+                                / "mv";
                             for (const char* suffix : {"", "_sekai"}) {
                                 for (const char* ext : {".mp4", ".usm"}) {
                                     const std::filesystem::path candidate =
@@ -11865,23 +11891,35 @@ int main(int argc, char** argv)
                                     break;
                                 }
                             }
+                            if (mvFile.empty()) {
+                                mvMissing = "no mv/" + std::string(id4) + ".mp4|.usm in the chart folder";
+                            }
                         }
+                    }
+                    if (!mvFile.empty()) {
                         std::string mvErr;
-                        if (mvFile.empty()) {
-                            renderer.setBackgroundVideo(false);
-                            platform::logf(platform::LogPlay,
-                                "[mv] skipped: no mv/%s.mp4|.usm in the chart folder\n", id4);
-                        } else if (mvPlayer.open(path_utf8::fromPath(mvFile), 640, mvErr)) {
+                        if (mvPlayer.open(path_utf8::fromPath(mvFile), 640, mvErr)) {
                             // 视频走「整帧适配」而不是封面的 cover-crop quad，
                             // 否则画面被放大裁掉一圈。
                             renderer.setBackgroundVideo(true);
+                            mvOpenedAtSec = uiClock; // 解不动兜底的宽限期起点
                             // VideoPlayer 自己会打一行 [mv] opened src=.. out=..
                         } else {
                             renderer.setBackgroundVideo(false);
                             platform::logf(platform::LogPlay, "[mv] skipped: %s\n", mvErr.c_str());
                         }
-                        std::fflush(stdout);
+                    } else {
+                        // No MV for this chart. Make sure a previous song's video
+                        // frame is not left on screen: mvPlayer was closed above,
+                        // but the renderer still draws whatever mode the last
+                        // song left it in. (musicId <= 0 without a pack video
+                        // stays quiet, same as before.)
+                        renderer.setBackgroundVideo(false);
+                        if (!mvMissing.empty()) {
+                            platform::logf(platform::LogPlay, "[mv] skipped: %s\n", mvMissing.c_str());
+                        }
                     }
+                    std::fflush(stdout);
                 }
                 if (mvPlayer.isOpen()) {
                     // Frame index from the EXACT container rate: rounding the
@@ -11896,7 +11934,11 @@ int main(int argc, char** argv)
                         songTime + audio.musicStartPos() + audio.userOffset();
                     const int want =
                         static_cast<int>(mvFileTime * mvPlayer.fpsExact());
-                    if (want != mvShownFrame && mvPlayer.pumpTo(want)) {
+                    // 解码在 worker 线程上朝 want 追（首帧直接 seek 过去），
+                    // UI 只取最新解好的一帧 —— 同步 pump  backlog 会把整局
+                    // 帧率拖到 1fps（4K@60 曲包 MV 实测，2026-12-13）。
+                    mvPlayer.setTargetFrame(want);
+                    if (mvPlayer.pollNewFrame()) {
                         if (renderer.updateSongBackground(mvPlayer.pixels(), mvPlayer.width(),
                                 mvPlayer.height(), error)) {
                             error.clear();
@@ -11907,11 +11949,34 @@ int main(int argc, char** argv)
                     // stream starts; frame 0 is as close as it gets, so the
                     // target is clamped instead of counting as "never caught up".
                     const int mvTarget = std::max(0, want);
-                    mvFrameLag = mvShownFrame < 0 ? -1 : std::max(0, mvTarget - mvShownFrame);
+                    // 流解完了帧号就不再前进、歌还在走：这算「追上了」，
+                    // 最后一帧留在屏幕上而不是被 lag 测试在结尾切回底板。
+                    mvFrameLag = mvShownFrame < 0 ? -1
+                        : (mvPlayer.atEnd() ? 0 : std::max(0, mvTarget - mvShownFrame));
                     if (mvShownFrame < 0) {
                         mvFrameCaughtUp = false;
                     } else if (mvFrameLag == 0) {
                         mvFrameCaughtUp = true;
+                    }
+                    // 解不动的兜底：4K@60 这类 MV 在慢机器上解码追不上实时，
+                    // 落后会一秒一秒攒起来 —— 开 MV 5 秒宽限之后（给冷启动
+                    // 追赶留余地）落后还超过 1 秒，就把屏幕还给曲绘底板、关掉
+                    // 解码器（省 CPU）并记一次日志。粘性：本局不再切回 MV。
+                    if (!mvPlayer.atEnd() && mvFrameLag > kMvMaxLagFrames
+                        && (mvFrameCaughtUp || uiClock - mvOpenedAtSec > 5.0) && !mvTooHeavy) {
+                        mvTooHeavy = true;
+                        platform::logf(platform::LogPlay,
+                            "[mv] decode too slow (lag %d frames > %d), keeping the jacket\n",
+                            mvFrameLag, kMvMaxLagFrames);
+                        std::fflush(stdout);
+                        renderer.setBackgroundVideo(false);
+                        mvPlayer.close();
+                        // mvOpenedFor 保持 = 本曲路径：pump 块别在下一帧把它
+                        // 当成"新歌"又开回来（mvTooHeavy 本局粘性，换歌才重置）。
+                        mvShownFrame = -1;
+                        mvFrameLag = -1;
+                        mvFrameCaughtUp = false;
+                        stageBackgroundFor.clear();
                     }
                 }
             } else if (!mvOpenedFor.empty()) {
@@ -11922,6 +11987,7 @@ int main(int argc, char** argv)
                 mvShownFrame = -1;
                 mvFrameLag = -1;
                 mvFrameCaughtUp = false;
+                mvTooHeavy = false;
                 stageBackgroundFor.clear();
             }
 
