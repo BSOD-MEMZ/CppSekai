@@ -1650,7 +1650,7 @@ std::unordered_map<std::string, CacheEntry>& cache()
 
 bool isChartPath(const std::string& path)
 {
-    return hasExtension(path, {".nsld", ".scp", ".nxsp", ".oskp"});
+    return hasExtension(path, {".nsld", ".scp", ".nxsp", ".oskp", ".zip"});
 }
 
 bool isJsonPath(const std::string& path)

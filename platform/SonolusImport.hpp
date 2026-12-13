@@ -62,8 +62,11 @@ struct Chart
 };
 
 // Does this path look like something we should offer as a Sonolus chart?
-// .nsld / .scp / .nxsp / .oskp anywhere; .json / .json.gz only when the caller
-// decided the folder is a Sonolus folder (a stray .json is usually a sidecar).
+// .nsld / .scp / .nxsp / .oskp / .zip anywhere (the zip container reader is
+// shared: a plain .zip pack is the same container as .oskp/.scp, added
+// 2026-12-13 so community packs named .zip import too); .json / .json.gz only
+// when the caller decided the folder is a Sonolus folder (a stray .json is
+// usually a sidecar).
 bool isChartPath(const std::string& path);
 bool isJsonPath(const std::string& path);
 

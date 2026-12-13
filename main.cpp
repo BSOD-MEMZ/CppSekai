@@ -51,6 +51,8 @@
 // its folder browser; the game only needs it now, and build.sh's link line has
 // it.
 #include <commdlg.h>
+#include <shobjidl.h> // IFileOpenDialog：「导入谱面」格的多选文件对话框
+#include <objbase.h>  // CoInitializeEx：对话框要求调用线程先有 COM
 #include <io.h> // _fileno / _dup2 - pointing stderr at stdout's log file (see redirectStdioToLog)
 #include "platform/NativeMenu.hpp" // 原生菜单栏（设置 > 系统）；windows.h 上面已经进来
 #endif
@@ -78,11 +80,11 @@ double gUserOffsetSec = 0.0; // manual fine tune, seconds
 bool gForceFlickLog = false; // --flick-log: same switch as the 判定 card's checkbox
 
 #ifdef _WIN32
-// AppUserModelID（任务栏分组 / SMTC / Jump List 认人用的那个 ID）。声明在
-// shobjidl.h 里，但为一个函数把整个 COM 头拉进来不划算 —— shell32 已经在链接行上，
-// 手写一句就够了（跟 SystemMedia 手写 WinRT vtable 是同一个理由）。**必须在建窗口
-// 之前调用**（前台窗口的 AUMID 在窗口创建那一刻定下来）。
-extern "C" HRESULT WINAPI SetCurrentProcessExplicitAppUserModelID(PCWSTR appId);
+// AppUserModelID（任务栏分组 / SMTC / Jump List 认人用的那个 ID）。
+// **必须在建窗口之前调用**（前台窗口的 AUMID 在窗口创建那一刻定下来）。
+// 声明在 shobjidl.h 里：以前只为这一个函数不值得把整个 COM 头拉进来，手写一句
+// extern 就够；2026-12-13 起「导入谱面」的多选对话框要拉 shobjidl.h 了，手写
+// 声明随之删除 —— 留着会和头里的 dllimport 声明打架（-Winconsistent-dllimport）。
 
 // 本程序 exe 的绝对路径 —— .sus 关联的 command 行要用它。用 GetModuleFileNameW
 // 而不是拼 baseDir：命令行里给过相对路径时只有它是对的。
@@ -135,6 +137,160 @@ std::string browseForChart(HWND owner, const std::string& initialDir)
         return std::string();
     }
     return path_utf8::narrow(fileBuffer);
+}
+
+namespace fs = std::filesystem;
+
+// 抽屉「导入谱面」格的原生多选文件对话框。
+//
+// 和上面 browseForChart 的区别是多选：GetOpenFileNameW 的 OFN_ALLOWMULTISELECT
+// 多选结果按空格分隔，文件名里带空格就会切错，所以这里用 IFileOpenDialog
+// （Vista+，Win7 够用）并按 IShellItemArray 逐个枚举。两个 GUID 自己定义
+// （值与 MinGW shobjidl.h 里的 DEFINE_GUID 逐字节对过），不赌工具链把 GUID
+// 符号放进哪个库。对话框要求调用线程有 COM：SDL 的主线程默认没有，这里初始化
+// 也在这里释放；若线程已有 COM（返回 S_FALSE）就不释放。
+//
+// 取消 / 失败返回 false（out 不填）；成功时 out 是选中文件的 UTF-8 路径。
+bool browseForCharts(HWND owner, const std::string& initialDir, std::vector<std::string>& out)
+{
+    static const GUID kCLSID_FileOpenDialog = {
+        0xDC1C5A9C, 0xE88A, 0x4DDE, {0xA5, 0xA1, 0x60, 0xF8, 0x2A, 0x20, 0xAE, 0xF7}};
+    static const GUID kIID_IFileOpenDialog = {
+        0xD57C7288, 0xD4AD, 0x4768, {0xBE, 0x02, 0x9D, 0x96, 0x95, 0x32, 0xD9, 0x60}};
+    static const GUID kIID_IShellItem = {
+        0x000214EE, 0x0000, 0x0000, {0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
+
+    const bool comOurs = SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
+
+    IFileOpenDialog* dialog = nullptr;
+    const HRESULT hr = CoCreateInstance(kCLSID_FileOpenDialog, nullptr, CLSCTX_ALL,
+        kIID_IFileOpenDialog, reinterpret_cast<void**>(&dialog));
+    if (FAILED(hr) || dialog == nullptr) {
+        platform::logf(platform::LogSelect, "[import] IFileOpenDialog failed (0x%08lX)\n",
+            static_cast<unsigned long>(hr));
+        std::fflush(stdout);
+        if (comOurs) {
+            CoUninitialize();
+        }
+        return false;
+    }
+
+    dialog->SetOptions(FOS_ALLOWMULTISELECT | FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST);
+    const COMDLG_FILTERSPEC specs[3] = {
+        {L"SUS 谱面 (*.sus)", L"*.sus"},
+        {L"Sonolus 谱面 (*.nsld;*.scp;*.nxsp;*.oskp;*.zip;*.json)",
+            L"*.nsld;*.scp;*.nxsp;*.oskp;*.zip;*.json"},
+        {L"所有文件 (*.*)", L"*.*"},
+    };
+    dialog->SetFileTypes(3, specs);
+    dialog->SetFileTypeIndex(1);
+    dialog->SetTitle(L"导入谱面");
+    const std::wstring initialW = path_utf8::widen(initialDir);
+    if (!initialW.empty()) {
+        // 初始目录给 charts/：谱面的家，也是启动扫描用的目录。失败（目录不存在
+        // 之类）就跳过，对话框开在系统默认位置。
+        IShellItem* folder = nullptr;
+        if (SUCCEEDED(SHCreateItemFromParsingName(initialW.c_str(), nullptr,
+                kIID_IShellItem, reinterpret_cast<void**>(&folder))) && folder != nullptr) {
+            dialog->SetFolder(folder);
+            folder->Release();
+        }
+    }
+
+    const HRESULT shown = dialog->Show(owner);
+    // 取消也走这里（HRESULT_FROM_WIN32(ERROR_CANCELLED)），不当异常。
+    if (FAILED(shown)) {
+        dialog->Release();
+        if (comOurs) {
+            CoUninitialize();
+        }
+        return false;
+    }
+    IShellItemArray* items = nullptr;
+    if (FAILED(dialog->GetResults(&items)) || items == nullptr) {
+        dialog->Release();
+        if (comOurs) {
+            CoUninitialize();
+        }
+        return false;
+    }
+    DWORD count = 0;
+    items->GetCount(&count);
+    out.clear();
+    out.reserve(count);
+    for (DWORD i = 0; i < count; ++i) {
+        IShellItem* item = nullptr;
+        if (SUCCEEDED(items->GetItemAt(i, &item)) && item != nullptr) {
+            PWSTR pathW = nullptr;
+            if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &pathW)) && pathW != nullptr) {
+                out.push_back(path_utf8::narrow(pathW));
+                CoTaskMemFree(pathW);
+            }
+            item->Release();
+        }
+    }
+    items->Release();
+    dialog->Release();
+    if (comOurs) {
+        CoUninitialize();
+    }
+    return true;
+}
+
+// 把选中的文件复制进谱面目录：.sus 进 charts/ 根（扫描约定），Sonolus 容器和
+// .json 进 charts/sonolus/（裸 .json 只在 sonolus 子树里才当谱面）。文件本来
+// 就在 charts 目录内（含子目录）的直接跳过 —— 不自我复制。返回实际复制数。
+//
+// fs::path 一律经 path_utf8 的 widen/narrow 走 UTF-8：chartsDir 里可能有中文
+// 路径，fs::path 的 std::string 构造在 Windows 上走本地代码页，会切坏（见
+// design-notes/assets-utf8.md）。u8path 在 C++20 是 deprecated，不用。
+int importSelectedCharts(const std::string& chartsDir, const std::vector<std::string>& picked)
+{
+    auto lowerAscii = [](std::string s) {
+        for (char& c : s) {
+            if (c >= 'A' && c <= 'Z') {
+                c = static_cast<char>(c - 'A' + 'a');
+            }
+        }
+        return s;
+    };
+    const fs::path chartsPath = fs::path(path_utf8::widen(chartsDir));
+    std::string dirLower = lowerAscii(path_utf8::narrow(fs::absolute(chartsPath)));
+    if (dirLower.empty() || (dirLower.back() != '/' && dirLower.back() != '\\')) {
+        dirLower += '/';
+    }
+    int copied = 0;
+    for (const std::string& src : picked) {
+        const std::u8string srcU8(reinterpret_cast<const char8_t*>(src.data()),
+            reinterpret_cast<const char8_t*>(src.data() + src.size()));
+        const fs::path srcPath(srcU8);
+        const std::string srcLower = lowerAscii(path_utf8::narrow(fs::absolute(srcPath)));
+        if (srcLower.size() >= dirLower.size()
+            && srcLower.compare(0, dirLower.size(), dirLower) == 0) {
+            platform::logf(platform::LogSelect, "[import] skipped (already in charts dir): %s\n",
+                src.c_str());
+            std::fflush(stdout);
+            continue;
+        }
+        const std::string fname = lowerAscii(path_utf8::narrow(srcPath.filename()));
+        const bool isSus = fname.size() >= 4 && fname.compare(fname.size() - 4, 4, ".sus") == 0;
+        const fs::path dstDir = isSus ? chartsPath : chartsPath / "sonolus";
+        std::error_code ec;
+        fs::create_directories(dstDir, ec);
+        const fs::path dst = dstDir / srcPath.filename();
+        fs::copy_file(srcPath, dst, fs::copy_options::overwrite_existing, ec);
+        if (ec) {
+            platform::logf(platform::LogSelect, "[import] copy failed %s: %s\n", src.c_str(),
+                ec.message().c_str());
+            std::fflush(stdout);
+            continue;
+        }
+        ++copied;
+        platform::logf(platform::LogSelect, "[import] %s -> %s\n", src.c_str(),
+            path_utf8::narrow(dst).c_str());
+        std::fflush(stdout);
+    }
+    return copied;
 }
 
 // 一个自己登记的消息：设置 > 系统 > 结束所有实例 在发 WM_CLOSE **之前**先发它，
@@ -10589,6 +10745,19 @@ int main(int argc, char** argv)
                     // happened" is what a silent failure looks like.
                     loadFailStatus = "没能打开谱面下载器：chartdl.exe 不在游戏目录里";
                     loadFailStatusFrames = 240;
+                }
+            } else if (action == game::SelectImportCharts) {
+                // 抽屉「导入谱面」：原生多选框 → 复制进 charts 目录 → 下一帧
+                // 重扫（跟 F5 同一条 rescanRequested 路）。
+                std::vector<std::string> picked;
+                if (browseForCharts(gameWindow, chartsDir, picked) && !picked.empty()) {
+                    const int copied = importSelectedCharts(chartsDir, picked);
+                    platform::logf(platform::LogSelect, "[import] %d file(s) copied, %d skipped\n",
+                        copied, static_cast<int>(picked.size()) - copied);
+                    std::fflush(stdout);
+                    if (copied > 0) {
+                        rescanRequested = true;
+                    }
                 }
             }
             // Debug (--chartdl-test): press the empty-list button from the log,

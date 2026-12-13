@@ -3680,6 +3680,7 @@ namespace
         CmdNone = 0,
         CmdRescan,
         CmdDownload,
+        CmdImportCharts,
         CmdSettings,
         CmdGuess,
         CmdProfile,
@@ -3762,6 +3763,9 @@ namespace
         };
         static const MenuCellDef kMenuCells[] = {
             {"音乐商店", "store", 40.0f, 40.0f, 56.0f, 96.4f, 392.0f, 184.0f, true, CmdDownload},
+            // 和音乐商店同一个格子：开关关着时画「导入谱面」（导入本地谱面不依赖
+            // chartdl）；开关开着时这格被跳过，抽屉回到原来八格。
+            {"导入谱面", "import", 40.0f, 40.0f, 56.0f, 96.4f, 392.0f, 184.0f, true, CmdImportCharts},
             {"猜歌", "guess", 40.0f, 40.0f, 456.0f, 96.4f, 392.0f, 184.0f, true, CmdGuess},
             {"刷新列表", "refresh", 40.0f, 40.0f, 56.0f, 287.4f, 392.0f, 184.0f, true, CmdRescan},
             {"设置", "musicsetting", 40.0f, 40.0f, 456.0f, 287.4f, 392.0f, 184.0f, true, CmdSettings},
@@ -3775,9 +3779,12 @@ namespace
         for (int i = 0; i < kMenuCellCount; ++i) {
             const MenuCellDef& def = kMenuCells[i];
             // chartdl 总开关关着（chartdl_feature.hpp 的 kChartDlEnabled）就不画
-            // 「音乐商店」这格。格子坐标是绝对的，留个空位就行；两处调用点的
-            // CmdDownload 分支因此不可达，代码照留。
+            // 「音乐商店」这格，同格改画「导入谱面」；开关开着时反过来，导入格
+            // 不画，抽屉回到原来八格。格子坐标是绝对的，两格占同一槽互不干扰。
             if (!kChartDlEnabled && def.command == CmdDownload) {
+                continue;
+            }
+            if (kChartDlEnabled && def.command == CmdImportCharts) {
                 continue;
             }
             const ImVec2 c0(menuX0 + def.x * k, def.y * k);
@@ -4670,6 +4677,9 @@ namespace
                         break;
                     case CmdDownload:
                         finalResult = SelectDownload;
+                        break;
+                    case CmdImportCharts:
+                        finalResult = SelectImportCharts;
                         break;
                     case CmdSettings:
                         finalResult = SelectSettings;
@@ -6685,7 +6695,8 @@ int drawSongSelect(platform::Renderer& renderer, const std::vector<ChartEntry>& 
                         : (kChartDlEnabled
                                ? "没有找到谱面。把 .sus 放到 charts/ 目录下，再按 F5 重新扫描"
                                : "没有找到谱面。支持自制谱：.sus 直接放进 charts/，"
-                                 "Sonolus 谱包放进 charts/sonolus/，按 F5 重新扫描"));
+                                 "Sonolus 谱包放进 charts/sonolus/，或用右上角菜单的"
+                                 "「导入谱面」选本地文件，按 F5 重新扫描"));
         ImGui::PopFont();
         if (filteredOut) {
             ImGui::SetCursorScreenPos(ImVec2(rowX, rowY + 78.0f * k));
@@ -8459,6 +8470,9 @@ int drawSongSelect(platform::Renderer& renderer, const std::vector<ChartEntry>& 
                 break;
             case CmdDownload:
                 action = SelectDownload;
+                break;
+            case CmdImportCharts:
+                action = SelectImportCharts;
                 break;
             case CmdSettings:
                 action = SelectSettings;

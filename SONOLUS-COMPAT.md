@@ -135,7 +135,7 @@ python .workbuddy/tools/sonolus2sus.py chart.nsld -o out.sus --title "曲名"
 python .workbuddy/tools/sonolus2sus.py song.oskp -o out.sus
 ```
 
-- 输入：`.json` / `.json.gz` / `.nsld`，或 `.scp` / `.nxsp` / `.oskp` 这类 zip
+- 输入：`.json` / `.json.gz` / `.nsld`，或 `.scp` / `.nxsp` / `.oskp` / `.zip` 这类 zip
   （自动找 `level.json` / `levelData.json`）。
 - 输出：标准 SUS（`ticks_per_beat 480`、`#mmm02: 4`、`#BPMxx`、`#mmm08`、
   通道 `1` / `5` / `3`）。
@@ -288,9 +288,9 @@ atlas 除了 `score.json`，还支持 `chartFormat: "next-rush"` 的原生 Level
 | 路径 | 当什么 |
 |---|---|
 | `charts/sonolus/**/*.json` / `*.json.gz` / `*.nsld` | LevelData |
-| `charts/sonolus/**/*.scp` / `*.nxsp` / `*.oskp` | zip：里面有 `score.json` 就按 OpenSekai 曲包，否则找 `level.json` 当 LevelData |
+| `charts/sonolus/**/*.scp` / `*.nxsp` / `*.oskp` / `*.zip` | zip：里面有 `score.json` 就按 OpenSekai 曲包，否则找 `level.json` 当 LevelData |
 | `charts/sonolus/**/<目录>/score.json` | OpenSekai 曲包目录（`manifest.json` 可选；`audioFileName` / `jacketFileName` 指的文件一起读） |
-| 谱面根目录下任意位置的 `*.nsld` / `*.scp` / `*.nxsp` / `*.oskp` | 同上（这几个扩展名不会和 `.sus` 的 sidecar 撞车） |
+| 谱面根目录下任意位置的 `*.nsld` / `*.scp` / `*.nxsp` / `*.oskp` / `*.zip` | 同上（这几个扩展名不会和 `.sus` 的 sidecar 撞车） |
 
 **纯 `.json` 只在 `sonolus/` 子树里才当谱面**：谱面根目录下的 `0075.json` 是
 sidecar（曲名 / 作曲 / `fillerSec`），把它当 LevelData 试一遍等于每张谱多开一次

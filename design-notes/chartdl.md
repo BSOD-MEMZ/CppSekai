@@ -326,7 +326,7 @@ constexpr bool kChartDlEnabled = false;
 
 | 位置 | 行为 |
 |---|---|
-| 选曲抽屉（`drawMenuDrawer` 的 `kMenuCells`） | 「音乐商店」格不画（格子坐标绝对，留空位）；选曲页和最终确认页两个调用点一起生效 |
+| 选曲抽屉（`drawMenuDrawer` 的 `kMenuCells`） | 「音乐商店」格不画，同格改画「导入谱面」贴子（原生多选 → 复制进 charts 目录 → 重扫；main.cpp 的 `browseForCharts` / `importSelectedCharts`；`.sus` 进根目录、Sonolus 包进 `charts/sonolus/`、本来就在 charts 目录内的文件跳过不自我复制）；开关开着时抽屉回到原来八格 |
 | 原生菜单「文件」 | 「音乐商店（下载谱面）」项不加；`EnableMenuItem` 对不存在的 id 是 no-op，不用管 |
 | 空谱面列表 | 「下载谱面」按钮 + 「这会跳转到音乐商店。」副标题都不出现；提示换成自制谱版（「支持自制谱：.sus 直接放进 charts/，Sonolus 谱包放进 charts/sonolus/，按 F5 重新扫描」）—— 开关关着时这就是给玩家的官方指路，也是 2026-12-13 止损公告里「走自制谱路线」在游戏内的落点 |
 | 教学（`Story.cpp` 加载器） | 剪掉整条 `dl_*` 分支（10 步）+ 跳进它们的选项（`ask_charts` 的「还没有，教教我！」）；不然教学会停在指向不存在控件的步骤上。`ask_charts` 剩下唯一选项「已经有了」 |

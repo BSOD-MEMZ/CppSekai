@@ -683,6 +683,10 @@ enum SelectAction
     // The list is empty and the player pressed 下载谱面: the host launches
     // chartdl.exe (the standalone downloader) and re-scans when it exits.
     SelectDownload = -5,
+    // 抽屉里的「导入谱面」格（只在 chartdl 开关关着时存在）：主机弹原生多选框，
+    // 把本地谱面复制进 charts/ 目录再重扫。见 main.cpp 的 browseForCharts /
+    // importSelectedCharts。
+    SelectImportCharts = -6,
 };
 
 // ---------------------------------------------------------------------------
