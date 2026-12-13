@@ -20,6 +20,7 @@
 #include "Intro.hpp"
 #include "Ui.hpp"
 #include "platform/Renderer.hpp"
+#include "chartdl_feature.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -466,6 +467,38 @@ bool load(platform::Renderer& renderer, const std::string& assetDir, std::string
                     }
                 }
                 script.steps.push_back(std::move(step));
+            }
+            // chartdl 总开关（chartdl_feature.hpp 的 kChartDlEnabled）关着时，把
+            // 教学里的 chartdl 引导整条剪掉：所有 dl_* 步骤，以及跳进它们的选项
+            // （ask_charts 的「还没有，教教我！」-> dl_intro）。不然教学会停在
+            // 指向不存在的控件 / 等一个打不开的下载器的步骤上。ask_charts 会剩下
+            // 唯一诚实的那个选项（「已经有了」）。
+            if (!kChartDlEnabled)
+            {
+                std::vector<std::string> dropped;
+                for (const Step& s : script.steps)
+                {
+                    if (s.id.rfind("dl_", 0) == 0)
+                    {
+                        dropped.push_back(s.id);
+                    }
+                }
+                auto isDropped = [&dropped](const std::string& id) {
+                    return std::find(dropped.begin(), dropped.end(), id) != dropped.end();
+                };
+                script.steps.erase(
+                    std::remove_if(script.steps.begin(), script.steps.end(),
+                        [&isDropped](const Step& s) { return isDropped(s.id); }),
+                    script.steps.end());
+                for (Step& s : script.steps)
+                {
+                    s.options.erase(
+                        std::remove_if(s.options.begin(), s.options.end(),
+                            [&isDropped](const Option& o) { return isDropped(o.target); }),
+                        s.options.end());
+                }
+                platform::logf(platform::LogStory,
+                    "[story] chartdl switch off: dropped %zu dl_* step(s)\n", dropped.size());
             }
             platform::logf(platform::LogStory, "[story] script '%s' with %zu steps\n", script.id.c_str(), script.steps.size());
             gScripts.push_back(std::move(script));

@@ -309,5 +309,36 @@ unipjsk + 403，就是那条规则又在拦当前 UA（比如用户自定义了�
   `downloaded 3, skipped 0, failed 0`，三个文件 + sidecar 都落盘；
   已完整的 0138 / 0075 再跑 → `skipped 3, failed 0`，跳过逻辑不受影响。
 
+### 2026-12-13（第二轮）：chartdl 总开关 —— 默认发版不带下载器、游戏内入口隐藏
+
+背景：上一节的全量 403 + issue #2 里上游的态度，决定先止损：**发布包暂时不带
+chartdl.exe，游戏内也不显示「音乐商店」这类入口**。**不是永久删除** —— 把开关
+打开重编重打包，全部恢复。
+
+`chartdl_feature.hpp`（仓库根）是唯一事实源，代码和 `package.sh` 读同一个常量：
+
+```cpp
+constexpr bool kChartDlEnabled = false;
+```
+
+关着时的行为（全是**隐藏 / 不打包**，一行启动代码都没删，同 `kShowChuniPadUi`
+的路数）：
+
+| 位置 | 行为 |
+|---|---|
+| 选曲抽屉（`drawMenuDrawer` 的 `kMenuCells`） | 「音乐商店」格不画（格子坐标绝对，留空位）；选曲页和最终确认页两个调用点一起生效 |
+| 原生菜单「文件」 | 「音乐商店（下载谱面）」项不加；`EnableMenuItem` 对不存在的 id 是 no-op，不用管 |
+| 空谱面列表 | 「下载谱面」按钮 + 「这会跳转到音乐商店。」副标题都不出现，只剩中性提示「没有找到谱面。把 .sus 放到 charts/ 目录下，再按 F5 重新扫描」 |
+| 教学（`Story.cpp` 加载器） | 剪掉整条 `dl_*` 分支（10 步）+ 跳进它们的选项（`ask_charts` 的「还没有，教教我！」）；不然教学会停在指向不存在控件的步骤上。`ask_charts` 剩下唯一选项「已经有了」 |
+| `package.sh` | 不放 chartdl.exe；README / SETUP 不随包发（里面的下载器描述与包内容不符）；charts/ 说明 txt 用无 chartdl 的版本；cpu_isa_scan 与镜像地址闸门跳过 chartdl.exe |
+
+main.cpp 的启动 / 轮询 / 退出重扫、`--chartdl-test` 调试参数、Story 的
+`chartdlOpen` 等待条件全部照留（开关关着时只是不可达）。**开回来只改那一行。**
+
+验证（2026-12-13）：`--screenshot` 空 charts 目录 → 截图里只有中性提示、无按钮；
+启动日志 `[story] chartdl switch off: dropped 10 dl_* step(s)` /
+`[story] script 'tutorial' with 31 steps`（原 41）；`package.sh switch-test` 干跑 →
+包里无 chartdl.exe / README / SETUP，txt 为无 chartdl 版，两道闸门通过。
+
 
 

@@ -11,6 +11,10 @@
 # and COPYRIGHT.md forbids redistributing them; the release notes tell the
 # user to grab songs with chartdl.exe.
 #
+# ⚠ chartdl 总开关（chartdl_feature.hpp 的 kChartDlEnabled）：关着（当前默认）
+# 时本包不带 chartdl.exe，README/SETUP 也不随包发，charts/ 说明用无 chartdl
+# 的版本，CPU / 镜像地址两道闸门跳过 chartdl.exe。打开开关重编重打包即恢复。
+#
 # assets/ IS bundled by default so the download is plug-and-play: the game
 # loads its sprites, UI sounds and splash art from <exe>/assets at
 # startup and will not boot without them. That is official game art/audio
@@ -33,6 +37,14 @@ VERSION="${VERSION:-$(date +%Y-%m-%d)}"
 NAME="CppSekai-${VERSION}"
 DIST="dist"
 OUT="${DIST}/${NAME}"
+
+# chartdl 总开关（chartdl_feature.hpp）：代码入口和打包的唯一事实源。
+# 关着 = 包里不带 chartdl.exe，README/SETUP 也不随包发（里面的下载器描述
+# 和包内容不符），charts/ 说明 txt 用无 chartdl 的版本，相关闸门跳过它。
+CHARTDL_ON=1
+if grep -qE 'kChartDlEnabled[[:space:]]*=[[:space:]]*false' chartdl_feature.hpp; then
+    CHARTDL_ON=0
+fi
 
 bash build.sh
 
@@ -62,7 +74,11 @@ elif [ -z "$PYTHON" ]; then
     echo "[package] ⚠ 找不到 Python 3，**跳过**了 CPU 基线闸门：这个包没验过能不能跑在老 CPU 上。" >&2
     echo "[package]   装个 Python 3 再打包，或手动跑 python .workbuddy/tools/cpu_isa_scan.py build/cppsekai.exe" >&2
 else
-    if ! $PYTHON .workbuddy/tools/cpu_isa_scan.py build/cppsekai.exe build/chartdl.exe; then
+    ISA_TARGETS="build/cppsekai.exe"
+    if [ "$CHARTDL_ON" = "1" ]; then
+        ISA_TARGETS="$ISA_TARGETS build/chartdl.exe"
+    fi
+    if ! $PYTHON .workbuddy/tools/cpu_isa_scan.py $ISA_TARGETS; then
         echo "[package] ✗ 这个 exe 需要比 x86-64 基线更新的 CPU，拒绝打包（原因见上面）。" >&2
         echo "[package]   确认要发的话：CPSEKAI_SKIP_ISA_CHECK=1 bash package.sh" >&2
         exit 1
@@ -74,7 +90,11 @@ mkdir -p "$OUT/charts"
 
 # Binaries + the single runtime dependency.
 cp -f build/cppsekai.exe "$OUT/"
-cp -f build/chartdl.exe "$OUT/"
+if [ "$CHARTDL_ON" = "1" ]; then
+    cp -f build/chartdl.exe "$OUT/"
+else
+    echo "[package] chartdl 开关关着（chartdl_feature.hpp）：不发 chartdl.exe"
+fi
 cp -f build/SDL2.dll "$OUT/"
 # Window icon: the exe carries its own copy, but the runtime window icon is
 # loaded from this file.
@@ -116,10 +136,18 @@ if [ "$WITH_ASSETS" = "1" ]; then
 fi
 
 # Documents + the asset fetcher (only useful in the lean build).
-cp -f README.md SETUP.md COPYRIGHT.md CREDITS.md LICENSE setup.sh "$OUT/"
+cp -f COPYRIGHT.md CREDITS.md LICENSE setup.sh "$OUT/"
+if [ "$CHARTDL_ON" = "1" ]; then
+    cp -f README.md SETUP.md "$OUT/"
+else
+    # chartdl 关着时这两份随包不发：里面的「自带音乐商店」/chartdl.exe 描述
+    # 和包内容对不上。谱面怎么来，发版说明里自己写清楚。
+    echo "[package] chartdl 开关关着：README / SETUP 不随包发（描述与包内容不符）"
+fi
 
 
 # Keep the (empty) charts folder in the archive.
+if [ "$CHARTDL_ON" = "1" ]; then
 cat > "$OUT/charts/放谱面到这里.txt" <<'EOF'
 这个文件夹就是游戏的谱面目录。
 
@@ -137,6 +165,17 @@ cat > "$OUT/charts/放谱面到这里.txt" <<'EOF'
 
 游戏只认 <数字>.sus / <数字>_<难度>.sus，BGM 与曲绘按上面的命名放在同一层。
 EOF
+else
+cat > "$OUT/charts/放谱面到这里.txt" <<'EOF'
+这个文件夹就是游戏的谱面目录。
+
+游戏本体解压即玩（贴图、音效已随包提供；字体用系统自带的），只差谱面。
+
+把谱面文件放进来，在游戏里按 F5 重新扫描即可。
+游戏只认 <数字>.sus / <数字>_<难度>.sus，BGM 与曲绘按同样的命名放在同一层
+（BGM se_0374_01.mp3、曲绘 0374.png、元数据 0374.json）。
+EOF
+fi
 
 # Trim the binaries zig leaves behind.
 rm -f "$OUT"/*.pdb "$OUT"/*.log 2>/dev/null || true
@@ -179,13 +218,19 @@ else
         echo "[package]   改完再打包；确认要发：CPSEKAI_SKIP_URL_CHECK=1 bash package.sh" >&2
         exit 1
     fi
-    if ! grep -q 'storage\.sekai\.best/sekai-jp-assets' "$OUT/chartdl.exe" 2>/dev/null; then
-        echo "[package] ✗ chartdl.exe 里没有 Sekai Viewer 的镜像地址 —— 这是换源前的旧二进制，" >&2
-        echo "[package]   下谱面会整批 403。先 bash build.sh（package.sh 本来就会跑），别用旧 exe。" >&2
-        echo "[package]   确认要发：CPSEKAI_SKIP_URL_CHECK=1 bash package.sh" >&2
-        exit 1
+    if [ "$CHARTDL_ON" = "1" ]; then
+        if ! grep -q 'storage\.sekai\.best/sekai-jp-assets' "$OUT/chartdl.exe" 2>/dev/null; then
+            echo "[package] ✗ chartdl.exe 里没有 Sekai Viewer 的镜像地址 —— 这是换源前的旧二进制，" >&2
+            echo "[package]   下谱面会整批 403。先 bash build.sh（package.sh 本来就会跑），别用旧 exe。" >&2
+            echo "[package]   确认要发：CPSEKAI_SKIP_URL_CHECK=1 bash package.sh" >&2
+            exit 1
+        fi
     fi
-    echo "[package] 资源地址闸门通过（setup.sh / 文档无死链，chartdl 指向 sekai.best）"
+    if [ "$CHARTDL_ON" = "1" ]; then
+        echo "[package] 资源地址闸门通过（setup.sh / 文档无死链，chartdl 指向 sekai.best）"
+    else
+        echo "[package] 资源地址闸门通过（setup.sh / 文档无死链）"
+    fi
 fi
 
 # Zip (PowerShell is always there on Windows; `zip` usually is not).

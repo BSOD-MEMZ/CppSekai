@@ -12,6 +12,7 @@
 // throws on a file name it cannot represent (that aborted the chart scan).
 #include "path_utf8.hpp"
 #include "romaji_search.hpp"
+#include "chartdl_feature.hpp"
 
 #include "imgui.h"
 
@@ -3773,6 +3774,12 @@ namespace
         const int kMenuCellCount = static_cast<int>(sizeof(kMenuCells) / sizeof(kMenuCells[0]));
         for (int i = 0; i < kMenuCellCount; ++i) {
             const MenuCellDef& def = kMenuCells[i];
+            // chartdl 总开关关着（chartdl_feature.hpp 的 kChartDlEnabled）就不画
+            // 「音乐商店」这格。格子坐标是绝对的，留个空位就行；两处调用点的
+            // CmdDownload 分支因此不可达，代码照留。
+            if (!kChartDlEnabled && def.command == CmdDownload) {
+                continue;
+            }
             const ImVec2 c0(menuX0 + def.x * k, def.y * k);
             const ImVec2 c1(c0.x + def.w * k, c0.y + def.h * k);
             ImGui::SetCursorScreenPos(c0);
@@ -6703,7 +6710,9 @@ int drawSongSelect(platform::Renderer& renderer, const std::vector<ChartEntry>& 
         // charts at all, so offer the bundled downloader right here instead of
         // making them find chartdl.exe in the folder by hand. The host launches
         // it (main.cpp polls the process and re-scans when it exits).
-        if (!filteredOut) {
+        // chartdl 总开关关着时这颗按钮和「这会跳转到音乐商店」的副标题都不出现，
+        // 空列表只剩上面那句中性提示。
+        if (!filteredOut && kChartDlEnabled) {
             ImGui::SetCursorScreenPos(ImVec2(rowX, rowY + 78.0f * k));
             ImGui::PushFont(body, 19.0f * k);
             if (ui::capsuleButton("下载谱面", ImVec2(268.0f * k, 46.0f * k), true)) {

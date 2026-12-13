@@ -1,5 +1,6 @@
 #include "NativeMenu.hpp"
 #include "platform/Log.hpp"
+#include "chartdl_feature.hpp"
 
 #ifdef _WIN32
 #include <cstdio>
@@ -41,7 +42,11 @@ HMENU buildBar()
     AppendMenuW(file, MF_STRING, CmdSettings, L"设置(&S)...");
     AppendMenuW(file, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(file, MF_STRING, CmdRescan, L"刷新谱面列表(&R)\tF5");
-    AppendMenuW(file, MF_STRING, CmdDownload, L"音乐商店（下载谱面）(&D)...");
+    // chartdl 总开关关着（chartdl_feature.hpp 的 kChartDlEnabled）就不加
+    // 「音乐商店」项；main 那边的 CmdDownload case 随之不可达，代码照留。
+    if (kChartDlEnabled) {
+        AppendMenuW(file, MF_STRING, CmdDownload, L"音乐商店（下载谱面）(&D)...");
+    }
     AppendMenuW(file, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(file, MF_STRING, CmdQuitInstance, L"结束当前实例(&C)");
     AppendMenuW(file, MF_STRING, CmdQuitAll, L"结束所有实例(&A)...");
